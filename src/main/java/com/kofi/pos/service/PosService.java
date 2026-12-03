@@ -7,6 +7,9 @@ import com.kofi.pos.data.PosRepository;            // Storage contract (database
 import com.kofi.pos.data.StoreData;                // Snapshot exchanged with storage.
 import com.kofi.pos.model.Activity;                // Dashboard activity entry.
 import com.kofi.pos.model.CartLine;                // One line in the cart.
+import com.kofi.pos.model.CashSession;
+import com.kofi.pos.model.ProductPerformance;
+import com.kofi.pos.model.Role;
 import com.kofi.pos.model.Product;                 // Catalogue item.
 import com.kofi.pos.model.RestockAlert;            // Low-stock alert.
 import com.kofi.pos.model.Sale;                    // Receipt header.
@@ -19,6 +22,9 @@ import com.kofi.pos.util.Money;                    // Two-decimal rounding.
 
 import java.io.IOException;                  // Storage failure.
 import java.math.BigDecimal;                 // Exact money arithmetic.
+import java.math.RoundingMode;
+import java.nio.file.Path;
+import java.time.Clock;
 import java.time.LocalDate;                  // Date without time.
 import java.time.LocalDateTime;              // Date with time.
 import java.time.format.DateTimeFormatter;   // Formats the receipt-number date part.
@@ -26,6 +32,7 @@ import java.util.ArrayDeque;                 // Array-backed queue implementatio
 import java.util.ArrayList;                  // Resizable array list.
 import java.util.HashMap;                      // SKU -> default stock lookup.
 import java.util.HashSet;                    // Fast "have I seen this?" set.
+import java.util.LinkedHashMap;
 import java.util.LinkedList;                 // Doubly linked list.
 import java.util.List;                       // Generic list interface.
 import java.util.Locale;                     // Locale-independent text case changes.
@@ -46,7 +53,14 @@ public final class PosService {
     private static final List<String> UNITS = List.of("cup", "order", "pc", "pack", "box", "kg", "g", "L", "mL"); // Allowed units.
     private static final DateTimeFormatter RECEIPT_DATE = DateTimeFormatter.ofPattern("yyyyMMdd", Locale.ROOT); // 20261112.
 
+    private static final int MIN_PASSWORD = 6;
+    private static final int MAX_PASSWORD = 128;
+
     private final PosRepository repository;                          // Where data is loaded from / saved to.
+    private final Clock clock;                                       // Source of "now" (tests supply their own).
+    private final ArrayList<CashSession> cashSessions = new ArrayList<>(); // ARRAYLIST: cash-drawer shifts.
+    private StoreData lastSaved;   // What storage holds; restored if a save fails.
+    private User currentUser;      // Signed-in account, or null.
     private final ArrayList<Product> products = new ArrayList<>();   // ARRAYLIST: product records.
     private final ArrayList<Sale> sales = new ArrayList<>();         // ARRAYLIST: receipt headers.
     private final ArrayList<SaleLine> saleLines = new ArrayList<>(); // ARRAYLIST: receipt lines.
@@ -60,26 +74,41 @@ public final class PosService {
 
     /** Loads one store snapshot and rebuilds the activity and low-stock views. */
     public PosService(PosRepository repository) throws IOException {
+        this(repository, Clock.systemDefaultZone());
+    }
+
+    public PosService(PosRepository repository, Clock clock) throws IOException {
         this.repository = repository;          // Remember the storage.
+        this.clock = clock;
         applySnapshot(repository.load());      // Fill all collections from the stored data.
     }
 
     /** RESET: restores the packaged default data and reloads every in-memory collection from it. */
     public void resetToDefaults() throws IOException {
+        requireOwner();
         applySnapshot(repository.resetToDefaults()); // Storage restores defaults; we replace our state with them.
     }
 
     /** Replaces all in-memory state with {@code data} (used on startup and on reset). */
     private void applySnapshot(StoreData data) {
+        cart.clear();            // A reset, restore or fresh load starts with an empty cart.
+        restockQueue.clear();    // Drop old alerts before rebuilding them.
+        applyData(data);
+        // The signed-in account may have changed or vanished.
+        if (currentUser != null) currentUser = findUser(currentUser.username());
+    }
+
+    /** Replaces the stored records in memory, leaving the cart and the queue order alone. */
+    private void applyData(StoreData data) {
+        lastSaved = data;
+        cashSessions.clear(); cashSessions.addAll(data.cashSessions());
         products.clear();  products.addAll(data.products());   // Reload products.
         sales.clear();     sales.addAll(data.sales());         // Reload sales.
         saleLines.clear(); saleLines.addAll(data.saleLines()); // Reload sale lines.
         movements.clear(); movements.addAll(data.movements()); // Reload movements.
         users.clear();     users.addAll(data.users());         // Reload users.
         settings = data.settings();                            // Reload settings.
-        cart.clear();                                          // A reset or fresh load starts with an empty cart.
         activities.clear();                                    // Drop old activity before rebuilding it.
-        restockQueue.clear();                                  // Drop old alerts before rebuilding them.
         movementId = 1;                                        // Recompute the next movement id below.
         for (StockMovement movement : movements) movementId = Math.max(movementId, movement.id() + 1); // Highest id + 1.
         restoreActivities();     // Rebuild the activity stack from sales and movements.
@@ -93,15 +122,114 @@ public final class PosService {
 
     // ------------------------------------------------------------------ authentication
 
-    /** Checks the entered credentials against the locally stored salted password hashes. */
+    /** Checks the entered credentials and, when they match, signs that account in. */
     public boolean authenticate(String username, String password) {
         if (username == null || password == null) return false; // Nothing typed.
-        String normalized = username.trim();                      // Ignore stray spaces.
-        for (User user : users) {                                 // Check each account.
-            if (user.username().equalsIgnoreCase(normalized)
-                    && PasswordHasher.verify(password, user.salt(), user.passwordHash())) return true; // Name and password match.
+        User user = findUser(username.trim());                    // Ignore stray spaces.
+        if (user == null || !PasswordHasher.verify(password, user.salt(), user.passwordHash())) return false;
+        currentUser = user;
+        return true;
+    }
+
+    public void signOut() {
+        cart.clear();
+        currentUser = null;
+    }
+
+    /** The signed-in account, or null. */
+    public User currentUser() { return currentUser; }
+
+    public boolean isOwner() { return currentUser != null && currentUser.role() == Role.OWNER; }
+
+    /** True while the starter admin password still works, so the sign-in screen may show it. */
+    public boolean hasDefaultLogin() {
+        User admin = findUser("admin");
+        return admin != null && PasswordHasher.verify("admin123", admin.salt(), admin.passwordHash());
+    }
+
+    public List<User> users() {
+        requireOwner();
+        return new ArrayList<>(users);
+    }
+
+    public void changeOwnPassword(String currentPassword, String newPassword) throws IOException {
+        requireSignedIn();
+        if (currentPassword == null || !PasswordHasher.verify(currentPassword, currentUser.salt(), currentUser.passwordHash())) {
+            throw new IllegalArgumentException("Current password is incorrect.");
         }
-        return false; // No account matched.
+        setPassword(currentUser, newPassword);
+    }
+
+    /** Owner sets another account's password, for example when a cashier forgets it. */
+    public void resetPassword(String username, String newPassword) throws IOException {
+        requireOwner();
+        User user = findUser(username);
+        if (user == null) throw new IllegalArgumentException("Account was not found.");
+        setPassword(user, newPassword);
+    }
+
+    public void addUser(String username, String password, Role role) throws IOException {
+        requireOwner();
+        String name = username == null ? "" : username.trim();
+        if (name.isEmpty() || name.length() > 30) throw new IllegalArgumentException("Username is required and limited to 30 characters.");
+        if (findUser(name) != null) throw new IllegalArgumentException("That username already exists.");
+        if (role == null) throw new IllegalArgumentException("Choose a role.");
+        validatePassword(password);
+        String salt = PasswordHasher.newSalt();
+        users.add(new User(name, salt, PasswordHasher.hash(password, salt), role));
+        saveAll();
+    }
+
+    /** Removes another account. The signed-in owner cannot be removed, so an owner always remains. */
+    public void removeUser(String username) throws IOException {
+        requireOwner();
+        User user = findUser(username);
+        if (user == null) throw new IllegalArgumentException("Account was not found.");
+        if (user.username().equalsIgnoreCase(currentUser.username())) throw new IllegalArgumentException("You cannot remove your own account.");
+        users.remove(user);
+        saveAll();
+    }
+
+    private void setPassword(User user, String password) throws IOException {
+        validatePassword(password);
+        String salt = PasswordHasher.newSalt();
+        User updated = user.withPassword(salt, PasswordHasher.hash(password, salt));
+        users.set(users.indexOf(user), updated);
+        saveAll();
+        if (currentUser.username().equalsIgnoreCase(updated.username())) currentUser = updated;
+    }
+
+    private static void validatePassword(String password) {
+        if (password == null || password.length() < MIN_PASSWORD || password.length() > MAX_PASSWORD) {
+            throw new IllegalArgumentException("Password must be " + MIN_PASSWORD + " to " + MAX_PASSWORD + " characters.");
+        }
+    }
+
+    private User findUser(String username) {
+        int index = SearchAlgorithms.linearSearch(users, u -> u.username().equalsIgnoreCase(username));
+        return index < 0 ? null : users.get(index);
+    }
+
+    private void requireSignedIn() {
+        if (currentUser == null) throw new IllegalArgumentException("Sign in first.");
+    }
+
+    private void requireOwner() {
+        if (!isOwner()) throw new IllegalArgumentException("Only the owner can do this.");
+    }
+
+    // ------------------------------------------------------------------ backup and restore
+
+    public void backup(Path target) throws IOException {
+        requireOwner();
+        repository.backup(target);
+    }
+
+    /** Replaces all records with a backup and signs out, because accounts may differ. */
+    public void restore(Path source) throws IOException {
+        requireOwner();
+        applySnapshot(repository.restore(source));
+        currentUser = null;
     }
 
     // ------------------------------------------------------------------ read-only views
@@ -186,6 +314,7 @@ public final class PosService {
     /** Validates and creates or updates a product while preserving its current stock balance. */
     public void saveProduct(String originalSku, String sku, String name, String category, String variant, int sizeOz,
                             String unit, BigDecimal cost, BigDecimal price, int reorderLevel) throws IOException {
+        requireOwner();
         String cleanSku = sku == null ? "" : sku.trim().toUpperCase(Locale.ROOT); // SKUs are stored in upper case.
         String cleanName = name == null ? "" : name.trim();                        // Trim spaces.
         String cleanCategory = category == null ? "" : category.trim();            // Category is optional.
@@ -236,6 +365,7 @@ public final class PosService {
 
     /** Deletes a product; if it has stock or history it is only deactivated so old receipts stay valid. */
     public void deleteProduct(String sku) throws IOException {
+        requireOwner();
         Product product = findProduct(sku);
         if (product == null) return;                                 // Already gone.
         if (hasHistory(sku) || product.qtyOnHand() > 0) {
@@ -326,7 +456,7 @@ public final class PosService {
         BigDecimal total = Money.of(subtotal.subtract(cleanDiscount));
         if (tender.compareTo(total) < 0) throw new IllegalArgumentException("Cash tendered must be at least the total.");
 
-        LocalDateTime now = LocalDateTime.now();                // One timestamp for the whole sale.
+        LocalDateTime now = now();                              // One timestamp for the whole sale.
         String receipt = nextReceiptNumber(now.toLocalDate());  // e.g. R-20261112-0003.
         ArrayList<SaleLine> lines = new ArrayList<>();          // Price-locked lines for this receipt.
         for (CartLine cartLine : cart) {                        // Re-check every line against live stock.
@@ -335,7 +465,7 @@ public final class PosService {
                 throw new IllegalArgumentException("Stock changed. Review the cart before checkout.");
             }
             BigDecimal lineTotal = Money.of(product.sellingPrice().multiply(BigDecimal.valueOf(cartLine.quantity())));
-            lines.add(new SaleLine(receipt, product.sku(), product.displayName(), product.sellingPrice(), cartLine.quantity(), lineTotal));
+            lines.add(new SaleLine(receipt, product.sku(), product.displayName(), product.sellingPrice(), cartLine.quantity(), lineTotal, product.costPrice()));
         }
 
         Sale sale = new Sale(receipt, now, cashier, subtotal, cleanDiscount, total, Money.of(tender), Money.of(tender.subtract(total)), "COMPLETED", "");
@@ -348,9 +478,15 @@ public final class PosService {
         sales.add(sale);                                        // Save the receipt header.
         saleLines.addAll(lines);                                // Save the receipt lines.
         activities.push(new Activity(now, "Sale completed", receipt + " · " + Money.of(total))); // STACK push.
+        List<CartLine> soldCart = new ArrayList<>(cart);
         cart.clear();                                           // Cart is done.
         refreshRestockQueue();                                  // Sold items may now be low.
-        saveAll();                                              // Persist.
+        try {
+            saveAll();                                          // Persist.
+        } catch (IOException e) {
+            cart.addAll(soldCart);                              // Nothing was recorded: keep the order on screen.
+            throw e;
+        }
         return sale;
     }
 
@@ -380,6 +516,7 @@ public final class PosService {
 
     /** Marks a completed sale void and restores its quantities through logged stock movements. */
     public void voidSale(String receipt, String reason) throws IOException {
+        requireOwner();
         String cleanReason = reason == null ? "" : reason.trim();
         if (cleanReason.isEmpty() || cleanReason.length() > 150) throw new IllegalArgumentException("Void reason is required and limited to 150 characters.");
         Sale sale = sale(receipt);
@@ -388,12 +525,18 @@ public final class PosService {
         for (SaleLine line : saleLines(receipt)) {              // Put each sold quantity back on the shelf.
             Product product = findProduct(line.sku());
             if (product != null) products.set(products.indexOf(product), product.withQuantity(product.qtyOnHand() + line.quantity()));
-            movements.add(new StockMovement(nextMovementId(), LocalDateTime.now(), line.sku(), line.productName(),
+            movements.add(new StockMovement(nextMovementId(), now(), line.sku(), line.productName(),
                     "Stock In", line.quantity(), "Voided sale: " + cleanReason, receipt));
         }
         int index = sales.indexOf(sale);
         sales.set(index, sale.voided(cleanReason));             // Replace with the VOID copy.
-        activities.push(new Activity(LocalDateTime.now(), "Sale voided", receipt + " · " + cleanReason)); // STACK push.
+        // Cash handed back for an earlier shift's sale comes out of today's drawer.
+        CashSession open = openCashSession().orElse(null);
+        if (open != null && sale.soldAt().isBefore(open.openedAt())) {
+            cashSessions.set(cashSessions.indexOf(open), new CashSession(open.id(), open.openedAt(), open.openedBy(),
+                    open.openingFloat(), null, "", ZERO, open.refunds().add(sale.total()), null));
+        }
+        activities.push(new Activity(now(), "Sale voided", receipt + " · " + cleanReason)); // STACK push.
         refreshRestockQueue();
         saveAll();
     }
@@ -414,7 +557,7 @@ public final class PosService {
         if (newQuantity < 0) throw new IllegalArgumentException("Only " + product.qtyOnHand() + " in stock");
 
         products.set(products.indexOf(product), product.withQuantity(newQuantity));
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = now();
         movements.add(new StockMovement(nextMovementId(), now, product.sku(), product.displayName(), type, quantity, note, ref));
         activities.push(new Activity(now, type, product.displayName() + " · " + quantity)); // STACK push.
         refreshRestockQueue();
@@ -428,9 +571,10 @@ public final class PosService {
      * default data (ones the user created) have no default level and are left alone.
      */
     public void restoreDefaultStock() throws IOException {
+        requireOwner();
         HashMap<String, Integer> defaults = new HashMap<>();              // SKU -> default stock.
         for (Product product : repository.defaultProducts()) defaults.put(product.sku().toUpperCase(Locale.ROOT), product.qtyOnHand());
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = now();
         for (int i = 0; i < products.size(); i++) {                       // Visit every product by position.
             Product product = products.get(i);
             Integer target = defaults.get(product.sku().toUpperCase(Locale.ROOT));
@@ -499,10 +643,95 @@ public final class PosService {
         return count;
     }
 
+    /** Units, sales, cost and profit for each product sold between two dates, inclusive. */
+    public List<ProductPerformance> productPerformance(LocalDate from, LocalDate to) {
+        requireOwner();
+        LinkedHashMap<String, ProductPerformance> bySku = new LinkedHashMap<>();
+        for (Sale sale : sales) {
+            LocalDate date = sale.soldAt().toLocalDate();
+            if (!sale.status().equals("COMPLETED") || date.isBefore(from) || date.isAfter(to)) continue;
+            List<SaleLine> lines = saleLines(sale.receiptNo());
+            BigDecimal discountLeft = sale.discount();
+            for (int i = 0; i < lines.size(); i++) {
+                SaleLine line = lines.get(i);
+                // Share the receipt discount by line value; the last line takes the rounding remainder.
+                BigDecimal share = i == lines.size() - 1 || sale.subtotal().signum() == 0 ? discountLeft
+                        : sale.discount().multiply(line.lineTotal()).divide(sale.subtotal(), 2, RoundingMode.DOWN);
+                discountLeft = discountLeft.subtract(share);
+                BigDecimal net = line.lineTotal().subtract(share);
+                boolean costed = line.unitCost() != null;
+                BigDecimal cost = costed ? line.unitCost().multiply(BigDecimal.valueOf(line.quantity())) : ZERO;
+                ProductPerformance added = new ProductPerformance(line.sku(), line.productName(), line.quantity(),
+                        Money.of(net), Money.of(cost), costed ? Money.of(net.subtract(cost)) : ZERO,
+                        costed ? 0 : line.quantity());
+                bySku.merge(line.sku().toUpperCase(Locale.ROOT), added, (a, b) -> new ProductPerformance(a.sku(), a.productName(),
+                        a.quantity() + b.quantity(), a.netSales().add(b.netSales()), a.cost().add(b.cost()),
+                        a.profit().add(b.profit()), a.uncostedQuantity() + b.uncostedQuantity()));
+            }
+        }
+        return new ArrayList<>(bySku.values());
+    }
+
+    /** Best sellers first: most units sold (insertion sort). */
+    public List<ProductPerformance> bestSellers(LocalDate from, LocalDate to) {
+        return SortAlgorithms.insertionSort(productPerformance(from, to), (a, b) -> Integer.compare(b.quantity(), a.quantity()));
+    }
+
+    /** Most profitable first (selection sort). */
+    public List<ProductPerformance> mostProfitable(LocalDate from, LocalDate to) {
+        return SortAlgorithms.selectionSort(productPerformance(from, to), (a, b) -> b.profit().compareTo(a.profit()));
+    }
+
+    // ------------------------------------------------------------------ cash drawer
+
+    public Optional<CashSession> openCashSession() {
+        int index = SearchAlgorithms.linearSearch(cashSessions, CashSession::isOpen);
+        return index < 0 ? Optional.empty() : Optional.of(cashSessions.get(index));
+    }
+
+    /** All sessions, newest first. */
+    public List<CashSession> cashSessions() {
+        return SortAlgorithms.insertionSort(cashSessions, (a, b) -> Long.compare(b.id(), a.id()));
+    }
+
+    /** Completed sales made since the open session started (zero when none is open). */
+    public BigDecimal openSessionSales() {
+        CashSession open = openCashSession().orElse(null);
+        BigDecimal sum = ZERO;
+        if (open == null) return sum;
+        for (Sale sale : sales) {
+            if (sale.status().equals("COMPLETED") && !sale.soldAt().isBefore(open.openedAt())) sum = sum.add(sale.total());
+        }
+        return Money.of(sum);
+    }
+
+    public void openDrawer(BigDecimal openingFloat) throws IOException {
+        requireSignedIn();
+        validatePrice(openingFloat, "Opening cash");
+        if (openCashSession().isPresent()) throw new IllegalArgumentException("The cash drawer is already open.");
+        long id = 1;
+        for (CashSession session : cashSessions) id = Math.max(id, session.id() + 1);
+        cashSessions.add(new CashSession(id, now(), currentUser.username(), Money.of(openingFloat), null, "", ZERO, ZERO, null));
+        saveAll();
+    }
+
+    /** Closes the open session, freezing its figures so later voids cannot change them. */
+    public CashSession closeDrawer(BigDecimal countedCash) throws IOException {
+        requireSignedIn();
+        validatePrice(countedCash, "Counted cash");
+        CashSession open = openCashSession().orElseThrow(() -> new IllegalArgumentException("The cash drawer is not open."));
+        CashSession closed = new CashSession(open.id(), open.openedAt(), open.openedBy(), open.openingFloat(), now(),
+                currentUser.username(), openSessionSales(), open.refunds(), Money.of(countedCash));
+        cashSessions.set(cashSessions.indexOf(open), closed);
+        saveAll();
+        return closed;
+    }
+
     // ------------------------------------------------------------------ settings and helpers
 
     /** Validates and saves the store name, address and receipt footer. */
     public void updateSettings(Settings value) throws IOException {
+        requireOwner();
         String storeName = value.storeName() == null ? "" : value.storeName().trim();
         String address = value.storeAddress() == null ? "" : value.storeAddress().trim();
         String footer = value.receiptFooter() == null ? "" : value.receiptFooter().trim();
@@ -530,8 +759,21 @@ public final class PosService {
         for (int i = first; i < ordered.size(); i++) activities.push(ordered.get(i)); // Push in time order.
     }
 
-    /** Persists a snapshot so the repository never holds mutable service collections. */
+    private LocalDateTime now() { return LocalDateTime.now(clock); }
+
+    /**
+     * Persists a snapshot so the repository never holds mutable service collections. If the write fails,
+     * memory goes back to what storage still holds, so the screens never show unsaved records.
+     */
     private void saveAll() throws IOException {
-        repository.save(new StoreData(products, sales, saleLines, movements, users, settings));
+        StoreData snapshot = new StoreData(products, sales, saleLines, movements, users, settings, cashSessions);
+        try {
+            repository.save(snapshot);
+        } catch (IOException | RuntimeException e) {
+            applyData(lastSaved);
+            refreshCartProductRefs();
+            throw e;
+        }
+        lastSaved = snapshot;
     }
 }

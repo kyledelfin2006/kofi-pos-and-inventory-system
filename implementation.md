@@ -43,17 +43,17 @@ The assignment's employee attendance sentence is a sample project description, n
 | Queue | Pending low-stock restock alerts, processed in FIFO order when restocking is addressed |
 | Binary search | Handwritten exact-SKU search over a SKU-sorted product snapshot for duplicate checks/lookups |
 | Recursion | Recursive inventory valuation total over the product list |
-| Persistence | Local SQLite database at `data/kofi-pos.db`; SQL seed resources initialize the six record types |
+| Persistence | Local SQLite database at `data/kofi-pos.db`; SQL seed resources initialize the starting records |
 
 Sorting and searching required for the assignment will use explicit loops/recursion rather than `Collections.sort`, `List.sort`, or built-in search utilities. JavaFX may still use observable lists for table display.
 
 ## Local SQL data
 
-`src/main/resources/seed/seed.sql` supplies the default records. On first launch, SQLite creates `data/kofi-pos.db` with tables for products, users, sales, sale lines, stock movements, and settings. Money values are stored as decimal text to preserve exact cents; original list order is stored with each record. Saves update all six record types in one transaction. Existing installations migrate their six legacy CSV files once, then remove those files after the database transaction commits. Seed products are the Kofi menu: 16 coffee SKUs (4 drinks x Hot 8/12 oz, Iced 16/22 oz) and 4 food items, with placeholder prices and a starting stock of 50 each. The seed login is `admin` / `admin123`; SQLite stores its salted PBKDF2 password hash, not the plaintext password.
+`src/main/resources/seed/seed.sql` supplies the default records. On first launch, SQLite creates `data/kofi-pos.db` with tables for products, users, sales, sale lines, stock movements, and settings. Money values are stored as decimal text to preserve exact cents; original list order is stored with each record. Saves update all record types in one transaction. Existing installations migrate their six legacy CSV files once, then remove those files after the database transaction commits. Seed products are the Kofi menu: 16 coffee SKUs (4 drinks x Hot 8/12 oz, Iced 16/22 oz) and 4 food items, with placeholder prices and a starting stock of 50 each. The seed login is `admin` / `admin123`; SQLite stores its salted PBKDF2 password hash, not the plaintext password.
 
 ## Current project structure
 
-- Maven project targeting Java 17 with JavaFX Controls 21.0.6; no additional runtime libraries.
+- Maven project targeting Java 17 with JavaFX Controls 21.0.6; SQLite JDBC for storage and JUnit for tests.
 - `src/main/java/com/kofi/pos/Launcher.java` — plain entry point; `app/PosApp.java` — JavaFX sign-in, navigation, and module wiring.
 - `src/main/java/com/kofi/pos/ui/view/*View.java` — one JavaFX view per module; `ui/common` (`UiSupport`, `ProductTables`) holds shared UI pieces.
 - `src/main/java/com/kofi/pos/algorithm/` — hand-written sorts, searches, recursion; `security/` and `util/` — password check and money rounding.
@@ -82,6 +82,18 @@ Keep screens in Java code unless a view is substantially clearer in FXML. Persis
 - UI refresh (colour tokens and contrast, toasts, named confirmation dialogs, keyboard shortcuts, responsive checkout layout) is implemented; screens were rendered and the shortcuts exercised with a scratch harness against a throwaway database.
 - A headless check of `SqlitePosRepository` against a fresh database passed: first-launch seed (20 products, 1 user), save then reload, and reset to defaults.
 - SQL seed data, all seven modules, local persistence, and the assignment data-structure/algorithm mappings are implemented.
+
+## Post-MVP additions
+
+- [x] Failed saves roll back; older databases upgrade through a schema version.
+- [x] Backup and restore from Settings.
+- [x] Owner and cashier roles, password change and account management.
+- [x] Best sellers and gross profit report.
+- [x] Cash drawer open/close with short or over result.
+- [x] JUnit tests for the above (`mvn test`).
+- [ ] Click through the new screens and the backup file dialogs by hand.
+
+Not started: order queue, receipt export or printing, held orders, senior/PWD discount.
 
 ## Completion checklist
 

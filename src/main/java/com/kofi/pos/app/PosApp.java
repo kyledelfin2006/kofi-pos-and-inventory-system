@@ -6,6 +6,7 @@ import com.kofi.pos.ui.common.AssetLoader;   // Logo and picture loading.
 import com.kofi.pos.ui.common.Dialogs;       // Styled confirmation dialogs.
 import com.kofi.pos.ui.common.NavIcons;      // Sidebar icons.
 import com.kofi.pos.ui.common.Toast;         // Top-right messages.
+import com.kofi.pos.ui.view.CashDrawerView;   // End-of-day cash count.
 import com.kofi.pos.ui.view.DashboardView;    // Overview screen.
 import com.kofi.pos.ui.view.PointOfSaleView;  // Checkout screen.
 import com.kofi.pos.ui.view.ProductView;      // Product maintenance screen.
@@ -43,7 +44,9 @@ public final class PosApp extends Application {
     private static final String APP_NAME = "Kofi: POS & Inventory Management System";
 
     private static final List<String> MODULES = List.of(
-            "Overview", "Point of Sale", "Products", "Stock", "Sales & Receipts", "Reports", "Settings");
+            "Overview", "Point of Sale", "Products", "Stock", "Sales & Receipts", "Reports", "Settings", "Cash Drawer");
+    /** Screens a cashier cannot open. The service enforces the same rules. */
+    private static final List<String> OWNER_ONLY = List.of("Products", "Reports");
 
     private Stage stage;                 // The single window.
     private PosService service;          // Business layer shared by all screens.
@@ -122,7 +125,7 @@ public final class PosApp extends Application {
                 password.requestFocus();
                 return;
             }
-            cashier = cleanUsername; // Remember who signed in.
+            cashier = service.currentUser().username(); // Remember who signed in.
             showShell("Overview");   // Enter the main application.
         };
         login.setOnAction(event -> submit.run());
@@ -138,7 +141,7 @@ public final class PosApp extends Application {
         });
         username.focusedProperty().addListener((obs, old, focused) -> { if (!focused) username.setText(username.getText().trim()); });
 
-        Label demo = new Label("Demo access  ·  admin / admin123");
+        Label demo = new Label(service.hasDefaultLogin() ? "Demo access  ·  admin / admin123" : "");
         demo.getStyleClass().add("muted-small");
         VBox form = new VBox(14, brand, subBrand, new Separator(), title, description,
                 field("Username *", username), field("Password *", password), error, login, demo);
@@ -184,9 +187,9 @@ public final class PosApp extends Application {
         showModule(module);
     }
 
-    /** Keyboard shortcuts: Ctrl+1..7 switch screens, Ctrl+F or / focus search, Ctrl+Enter completes a sale. */
+    /** Keyboard shortcuts: Ctrl+1..8 switch screens, Ctrl+F or / focus search, Ctrl+Enter completes a sale. */
     private void installShortcuts(Scene shellScene) {
-        KeyCode[] digits = {KeyCode.DIGIT1, KeyCode.DIGIT2, KeyCode.DIGIT3, KeyCode.DIGIT4, KeyCode.DIGIT5, KeyCode.DIGIT6, KeyCode.DIGIT7};
+        KeyCode[] digits = {KeyCode.DIGIT1, KeyCode.DIGIT2, KeyCode.DIGIT3, KeyCode.DIGIT4, KeyCode.DIGIT5, KeyCode.DIGIT6, KeyCode.DIGIT7, KeyCode.DIGIT8};
         for (int i = 0; i < MODULES.size(); i++) {
             String module = MODULES.get(i);
             shellScene.getAccelerators().put(new KeyCodeCombination(digits[i], KeyCombination.CONTROL_DOWN), () -> showModule(module));
@@ -261,6 +264,7 @@ public final class PosApp extends Application {
         links.setPadding(new Insets(8, 10, 10, 10));
         for (int i = 0; i < MODULES.size(); i++) { // One button per module.
             String module = MODULES.get(i);
+            if (!allowed(module)) continue; // Shortcut numbers stay the same for every role.
             Button link = navButton(module, module, "Ctrl+" + (i + 1));
             link.setOnAction(event -> showModule(module));
             links.getChildren().add(link);
@@ -274,11 +278,7 @@ public final class PosApp extends Application {
         user.getStyleClass().add("nav-user");
         user.setPadding(new Insets(0, 18, 6, 23));
         Button signOut = navButton("Sign out", "Sign out", "");
-        signOut.setOnAction(event -> {
-            service.clearCart();    // Discard any unfinished sale.
-            pendingStockSku = null;
-            showLogin();
-        });
+        signOut.setOnAction(event -> signOut());
         Button quit = navButton("Exit application", "Exit", "");
         quit.setOnAction(event -> {
             if (!service.cart().isEmpty()) { // Warn before throwing away an unfinished sale.
@@ -294,8 +294,19 @@ public final class PosApp extends Application {
         return nav;
     }
 
+    private boolean allowed(String module) {
+        return service.isOwner() || !OWNER_ONLY.contains(module);
+    }
+
+    private void signOut() {
+        service.signOut();      // Also discards any unfinished sale.
+        pendingStockSku = null;
+        showLogin();
+    }
+
     /** Swaps the centre of the window to the requested screen and highlights its sidebar button. */
     private void showModule(String module) {
+        if (!allowed(module)) return;  // A cashier pressing an owner shortcut does nothing.
         activePosView = null;          // Only set again when the POS screen is chosen.
         Node view = switch (module) {  // Pick the screen class for this module name.
             case "Overview" -> new DashboardView(service, this::openStock).build();
@@ -309,7 +320,8 @@ public final class PosApp extends Application {
                     this::showNotice, this::showModule).build();
             case "Sales & Receipts" -> new SalesView(service, stage, this::showNotice).build();
             case "Reports" -> new ReportsView(service).build();
-            case "Settings" -> new SettingsView(service, stage, this::showNotice, this::showModule, this::settingsSaved).build();
+            case "Settings" -> new SettingsView(service, stage, this::showNotice, this::showModule, this::settingsSaved, this::signOut).build();
+            case "Cash Drawer" -> new CashDrawerView(service, stage, this::showNotice, () -> showModule("Cash Drawer")).build();
             default -> new DashboardView(service, this::openStock).build();
         };
         currentView = view;

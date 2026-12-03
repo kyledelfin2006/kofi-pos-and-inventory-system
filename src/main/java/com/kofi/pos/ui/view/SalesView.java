@@ -156,7 +156,7 @@ public final class SalesView {
         receiptView.getStyleClass().add("secondary-button");
         receiptView.setOnAction(event -> new ReceiptDialog(service, stage).show(sale));
         detail.getChildren().addAll(title, number, date, state, lines, totals, voidReason);
-        if (!sale.status().equals("VOID")) detail.getChildren().addAll(field("Void reason *", reason), count, error, voidButton); // Only completed sales can be voided.
+        if (!sale.status().equals("VOID") && service.isOwner()) detail.getChildren().addAll(field("Void reason *", reason), count, error, voidButton); // Only completed sales can be voided.
         detail.getChildren().add(receiptView);
     }
 }

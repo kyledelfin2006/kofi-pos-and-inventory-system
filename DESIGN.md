@@ -116,7 +116,7 @@ Buttons share one shape and clear primary, secondary, quiet, and destructive rol
 
 **Messages.** Confirmations appear as a card at the top right, with a round symbol badge and a title, and fade after about three seconds; an error card stays until clicked. Adding, removing and clearing cart items show one card that is replaced in place, with a count for repeats; removal is brown, not red. Confirmation dialogs name their action ("Delete product", "Reset data"), turn the action button red when it is destructive, and never make a destructive action the Enter default. Field errors stay beside the field and appear only after the field has been edited or left, so a blank form is not shown in red.
 
-**Keyboard.** Every control shows one brown focus ring. Ctrl+1 to Ctrl+7 switch screens, Ctrl+F or `/` focus the screen's search box, Ctrl+Enter completes a sale, and Esc clears the current form. Screens with a search box open with the cursor in it.
+**Keyboard.** Every control shows one brown focus ring. Ctrl+1 to Ctrl+8 switch screens, Ctrl+F or `/` focus the screen's search box, Ctrl+Enter completes a sale, and Esc clears the current form. Screens with a search box open with the cursor in it.
 
 ## Do's and Don'ts
 

@@ -1,6 +1,8 @@
 package com.kofi.pos.data;
 
+import com.kofi.pos.model.CashSession;
 import com.kofi.pos.model.Product;
+import com.kofi.pos.model.Role;
 import com.kofi.pos.model.Sale;
 import com.kofi.pos.model.SaleLine;
 import com.kofi.pos.model.Settings;
@@ -13,6 +15,7 @@ import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.PreparedStatement;
@@ -23,10 +26,14 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 
-/** SQLite-backed repository for the six kinds of application records. */
+/** SQLite-backed repository for the application records, with backup and restore. */
 public final class SqlitePosRepository implements PosRepository {
     private static final Path DATA_DIRECTORY = Path.of("data");
     private static final String DATABASE_FILE = "kofi-pos.db";
+    /** Copy of the data as it was just before the latest restore. */
+    private static final String SAFETY_FILE = "kofi-pos-before-restore.db";
+    /** Stored in PRAGMA user_version. 1 (reported as 0) = original tables; 2 = roles, line costs, cash sessions. */
+    private static final int SCHEMA_VERSION = 2;
     private static final String[] LEGACY_FILES = {
             "products.csv", "users.csv", "sales.csv", "sale_lines.csv", "stock_movements.csv", "settings.csv"
     };
@@ -40,8 +47,19 @@ public final class SqlitePosRepository implements PosRepository {
     private static final List<String> MOVEMENT_COLUMNS = List.of("id", "occurred_at", "sku", "product_name", "type", "quantity", "reason", "reference");
     private static final List<String> SETTINGS_COLUMNS = List.of("store_name", "store_address", "receipt_footer");
 
-    private final Path database = DATA_DIRECTORY.resolve(DATABASE_FILE);
+    private final Path dataDirectory;
+    private final Path database;
     private boolean initialized;
+
+    public SqlitePosRepository() {
+        this(DATA_DIRECTORY);
+    }
+
+    /** Keeps the database in another folder (used by tests). */
+    public SqlitePosRepository(Path dataDirectory) {
+        this.dataDirectory = dataDirectory;
+        this.database = dataDirectory.resolve(DATABASE_FILE);
+    }
 
     @Override
     public StoreData load() throws IOException {
@@ -64,6 +82,7 @@ public final class SqlitePosRepository implements PosRepository {
             insertMovements(connection, data.movements());
             insertUsers(connection, data.users());
             insertSettings(connection, data.settings());
+            insertCashSessions(connection, data.cashSessions());
             return null;
         });
     }
@@ -93,6 +112,104 @@ public final class SqlitePosRepository implements PosRepository {
         }
     }
 
+    @Override
+    public void backup(Path target) throws IOException {
+        initialize();
+        Path destination = target.toAbsolutePath().normalize();
+        if (destination.equals(database.toAbsolutePath().normalize())
+                || (Files.exists(destination) && Files.isSameFile(destination, database))) {
+            throw new IOException("Choose a different file; that one is the live database.");
+        }
+        Path temporary = destination.resolveSibling(destination.getFileName() + ".tmp");
+        Files.deleteIfExists(temporary);
+        try (Connection connection = open();
+             PreparedStatement statement = connection.prepareStatement("VACUUM INTO ?")) {
+            statement.setString(1, temporary.toString());
+            statement.execute();
+        } catch (SQLException e) {
+            throw storageError("Could not create the backup", e);
+        }
+        // Only replace an older backup once the new one is complete.
+        Files.move(temporary, destination, StandardCopyOption.REPLACE_EXISTING);
+    }
+
+    @Override
+    public StoreData restore(Path source) throws IOException {
+        initialize();
+        if (!Files.isRegularFile(source)) throw new IOException("The backup file was not found.");
+        Path staged = dataDirectory.resolve("restore-staging.db");
+        try {
+            Files.copy(source, staged, StandardCopyOption.REPLACE_EXISTING); // Never modify the user's backup.
+            StoreData restored = validateBackup(staged);
+            backup(dataDirectory.resolve(SAFETY_FILE));                      // Keep a way back.
+            Files.move(staged, database, StandardCopyOption.REPLACE_EXISTING);
+            return restored;
+        } finally {
+            Files.deleteIfExists(staged);
+        }
+    }
+
+    /** Checks that a file is an intact Kofi database, upgrades it if old, and reads it. */
+    private StoreData validateBackup(Path file) throws IOException {
+        String location = file.toAbsolutePath().toString().replace('\\', '/');
+        try (Connection connection = DriverManager.getConnection("jdbc:sqlite:" + location)) {
+            if (!"ok".equalsIgnoreCase(queryText(connection, "PRAGMA integrity_check"))) {
+                throw new IOException("The backup file is damaged.");
+            }
+            if (!isInitialized(connection)) throw new IOException("That file is not a Kofi backup.");
+            if (schemaVersion(connection) > SCHEMA_VERSION) {
+                throw new IOException("That backup was made by a newer version of Kofi.");
+            }
+            migrate(connection);
+            StoreData data = readSnapshot(connection);
+            if (data.users().stream().noneMatch(user -> user.role() == Role.OWNER)) {
+                throw new IOException("That backup has no owner account.");
+            }
+            return data;
+        } catch (SQLException | RuntimeException e) {
+            throw new IOException("That file is not a usable Kofi backup: " + e.getMessage(), e);
+        }
+    }
+
+    private static String queryText(Connection connection, String sql) throws SQLException {
+        try (Statement statement = connection.createStatement(); ResultSet rows = statement.executeQuery(sql)) {
+            return rows.next() ? rows.getString(1) : null;
+        }
+    }
+
+    private static int schemaVersion(Connection connection) throws SQLException {
+        return Integer.parseInt(queryText(connection, "PRAGMA user_version"));
+    }
+
+    /** Adds whatever an older database is missing. Existing rows are kept. */
+    private static void migrate(Connection connection) throws SQLException {
+        connection.setAutoCommit(false);
+        try (Statement statement = connection.createStatement()) {
+            if (!hasColumn(connection, "users", "role")) {
+                statement.executeUpdate("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'OWNER'");
+            }
+            if (!hasColumn(connection, "sale_lines", "unit_cost")) {
+                statement.executeUpdate("ALTER TABLE sale_lines ADD COLUMN unit_cost TEXT"); // NULL = unknown.
+            }
+            statement.executeUpdate("CREATE TABLE IF NOT EXISTS cash_sessions (position INTEGER NOT NULL, id INTEGER PRIMARY KEY, opened_at TEXT NOT NULL, opened_by TEXT NOT NULL, opening_float TEXT NOT NULL, closed_at TEXT, closed_by TEXT NOT NULL, cash_sales TEXT NOT NULL, refunds TEXT NOT NULL, counted_cash TEXT)");
+            statement.executeUpdate("PRAGMA user_version = " + SCHEMA_VERSION);
+            connection.commit();
+        } catch (SQLException e) {
+            rollback(connection, e);
+            throw e;
+        } finally {
+            connection.setAutoCommit(true);
+        }
+    }
+
+    private static boolean hasColumn(Connection connection, String table, String column) throws SQLException {
+        try (Statement statement = connection.createStatement();
+             ResultSet rows = statement.executeQuery("PRAGMA table_info(" + table + ")")) {
+            while (rows.next()) if (rows.getString("name").equalsIgnoreCase(column)) return true;
+            return false;
+        }
+    }
+
     private void initialize() throws IOException {
         if (initialized) return;
         Path parent = database.toAbsolutePath().getParent();
@@ -100,6 +217,10 @@ public final class SqlitePosRepository implements PosRepository {
         boolean migratedLegacyFiles = false;
         try (Connection connection = open()) {
             createSchema(connection);
+            if (schemaVersion(connection) > SCHEMA_VERSION) {
+                throw new IOException("This database was made by a newer version of Kofi.");
+            }
+            migrate(connection);
             if (!isInitialized(connection)) {
                 boolean hasLegacyFiles = hasLegacyFiles();
                 connection.setAutoCommit(false);
@@ -183,7 +304,7 @@ public final class SqlitePosRepository implements PosRepository {
         List<User> users = readUsers(connection);
         Settings settings = readSettings(connection);
         if (settings == null) throw new IOException("The database has no store settings record.");
-        return new StoreData(products, sales, saleLines, movements, users, settings);
+        return new StoreData(products, sales, saleLines, movements, users, settings, readCashSessions(connection));
     }
 
     private static String productSelect(String table) {
@@ -223,7 +344,7 @@ public final class SqlitePosRepository implements PosRepository {
         try (PreparedStatement statement = connection.prepareStatement("SELECT * FROM sale_lines ORDER BY position");
              ResultSet rows = statement.executeQuery()) {
             while (rows.next()) values.add(new SaleLine(rows.getString("receipt_no"), rows.getString("sku"), rows.getString("product_name"),
-                    decimal(rows, "unit_price"), rows.getInt("quantity"), decimal(rows, "line_total")));
+                    decimal(rows, "unit_price"), rows.getInt("quantity"), decimal(rows, "line_total"), optionalDecimal(rows, "unit_cost")));
         }
         return values;
     }
@@ -241,9 +362,10 @@ public final class SqlitePosRepository implements PosRepository {
 
     private static List<User> readUsers(Connection connection) throws SQLException {
         ArrayList<User> values = new ArrayList<>();
-        try (PreparedStatement statement = connection.prepareStatement("SELECT username, salt, password_hash FROM users ORDER BY position");
+        try (PreparedStatement statement = connection.prepareStatement("SELECT username, salt, password_hash, role FROM users ORDER BY position");
              ResultSet rows = statement.executeQuery()) {
-            while (rows.next()) values.add(new User(rows.getString("username"), rows.getString("salt"), rows.getString("password_hash")));
+            while (rows.next()) values.add(new User(rows.getString("username"), rows.getString("salt"), rows.getString("password_hash"),
+                    Role.valueOf(rows.getString("role"))));
         }
         return values;
     }
@@ -259,6 +381,43 @@ public final class SqlitePosRepository implements PosRepository {
         return new BigDecimal(rows.getString(name));
     }
 
+    private static BigDecimal optionalDecimal(ResultSet rows, String name) throws SQLException {
+        String text = rows.getString(name);
+        return text == null ? null : new BigDecimal(text);
+    }
+
+    private static List<CashSession> readCashSessions(Connection connection) throws SQLException {
+        ArrayList<CashSession> values = new ArrayList<>();
+        try (PreparedStatement statement = connection.prepareStatement("SELECT * FROM cash_sessions ORDER BY position");
+             ResultSet rows = statement.executeQuery()) {
+            while (rows.next()) {
+                String closedAt = rows.getString("closed_at");
+                values.add(new CashSession(rows.getLong("id"), LocalDateTime.parse(rows.getString("opened_at")),
+                        rows.getString("opened_by"), decimal(rows, "opening_float"),
+                        closedAt == null ? null : LocalDateTime.parse(closedAt), rows.getString("closed_by"),
+                        decimal(rows, "cash_sales"), decimal(rows, "refunds"), optionalDecimal(rows, "counted_cash")));
+            }
+        }
+        return values;
+    }
+
+    private static void insertCashSessions(Connection connection, List<CashSession> values) throws SQLException {
+        String sql = "INSERT INTO cash_sessions (position, id, opened_at, opened_by, opening_float, closed_at, closed_by, cash_sales, refunds, counted_cash) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+        try (PreparedStatement statement = connection.prepareStatement(sql)) {
+            for (int i = 0; i < values.size(); i++) {
+                CashSession s = values.get(i); statement.setInt(1, i); statement.setLong(2, s.id());
+                statement.setString(3, s.openedAt().toString()); statement.setString(4, s.openedBy());
+                statement.setString(5, s.openingFloat().toPlainString());
+                statement.setString(6, s.closedAt() == null ? null : s.closedAt().toString());
+                statement.setString(7, s.closedBy()); statement.setString(8, s.cashSales().toPlainString());
+                statement.setString(9, s.refunds().toPlainString());
+                statement.setString(10, s.countedCash() == null ? null : s.countedCash().toPlainString());
+                statement.addBatch();
+            }
+            statement.executeBatch();
+        }
+    }
+
     private static void clearLiveData(Connection connection) throws SQLException {
         try (Statement statement = connection.createStatement()) {
             statement.executeUpdate("DELETE FROM products");
@@ -267,6 +426,7 @@ public final class SqlitePosRepository implements PosRepository {
             statement.executeUpdate("DELETE FROM stock_movements");
             statement.executeUpdate("DELETE FROM users");
             statement.executeUpdate("DELETE FROM settings");
+            statement.executeUpdate("DELETE FROM cash_sessions");
         }
     }
 
@@ -305,13 +465,14 @@ public final class SqlitePosRepository implements PosRepository {
     }
 
     private static void insertSaleLines(Connection connection, List<SaleLine> values) throws SQLException {
-        String sql = "INSERT INTO sale_lines (position, receipt_no, sku, product_name, unit_price, quantity, line_total) VALUES (?, ?, ?, ?, ?, ?, ?)";
+        String sql = "INSERT INTO sale_lines (position, receipt_no, sku, product_name, unit_price, quantity, line_total, unit_cost) VALUES (?, ?, ?, ?, ?, ?, ?, ?)";
         try (PreparedStatement statement = connection.prepareStatement(sql)) {
             for (int i = 0; i < values.size(); i++) {
                 SaleLine line = values.get(i); statement.setInt(1, i); statement.setString(2, line.receiptNo());
                 statement.setString(3, line.sku()); statement.setString(4, line.productName());
                 statement.setString(5, line.unitPrice().toPlainString()); statement.setInt(6, line.quantity());
-                statement.setString(7, line.lineTotal().toPlainString()); statement.addBatch();
+                statement.setString(7, line.lineTotal().toPlainString());
+                statement.setString(8, line.unitCost() == null ? null : line.unitCost().toPlainString()); statement.addBatch();
             }
             statement.executeBatch();
         }
@@ -332,11 +493,12 @@ public final class SqlitePosRepository implements PosRepository {
     }
 
     private static void insertUsers(Connection connection, List<User> values) throws SQLException {
-        String sql = "INSERT INTO users (position, username, salt, password_hash) VALUES (?, ?, ?, ?)";
+        String sql = "INSERT INTO users (position, username, salt, password_hash, role) VALUES (?, ?, ?, ?, ?)";
         try (PreparedStatement statement = connection.prepareStatement(sql)) {
             for (int i = 0; i < values.size(); i++) {
                 User user = values.get(i); statement.setInt(1, i); statement.setString(2, user.username());
-                statement.setString(3, user.salt()); statement.setString(4, user.passwordHash()); statement.addBatch();
+                statement.setString(3, user.salt()); statement.setString(4, user.passwordHash());
+                statement.setString(5, user.role().name()); statement.addBatch();
             }
             statement.executeBatch();
         }
@@ -375,12 +537,12 @@ public final class SqlitePosRepository implements PosRepository {
     }
 
     private boolean hasLegacyFiles() {
-        for (String file : LEGACY_FILES) if (Files.exists(DATA_DIRECTORY.resolve(file))) return true;
+        for (String file : LEGACY_FILES) if (Files.exists(dataDirectory.resolve(file))) return true;
         return false;
     }
 
     private void importLegacyFiles(Connection connection) throws IOException, SQLException {
-        Path path = DATA_DIRECTORY.resolve("products.csv");
+        Path path = dataDirectory.resolve("products.csv");
         if (Files.exists(path)) {
             ArrayList<Product> values = new ArrayList<>();
             for (List<String> row : legacyRows(path, PRODUCT_COLUMNS)) values.add(new Product(row.get(0), row.get(1), row.get(2), row.get(3),
@@ -389,7 +551,7 @@ public final class SqlitePosRepository implements PosRepository {
             try (Statement statement = connection.createStatement()) { statement.executeUpdate("DELETE FROM products"); }
             insertProducts(connection, values);
         }
-        path = DATA_DIRECTORY.resolve("sales.csv");
+        path = dataDirectory.resolve("sales.csv");
         if (Files.exists(path)) {
             ArrayList<Sale> values = new ArrayList<>();
             for (List<String> row : legacyRows(path, SALE_COLUMNS)) values.add(new Sale(row.get(0), LocalDateTime.parse(row.get(1)), row.get(2),
@@ -398,15 +560,15 @@ public final class SqlitePosRepository implements PosRepository {
             try (Statement statement = connection.createStatement()) { statement.executeUpdate("DELETE FROM sales"); }
             insertSales(connection, values);
         }
-        path = DATA_DIRECTORY.resolve("sale_lines.csv");
+        path = dataDirectory.resolve("sale_lines.csv");
         if (Files.exists(path)) {
             ArrayList<SaleLine> values = new ArrayList<>();
             for (List<String> row : legacyRows(path, SALE_LINE_COLUMNS)) values.add(new SaleLine(row.get(0), row.get(1), row.get(2),
-                    new BigDecimal(row.get(3)), Integer.parseInt(row.get(4)), new BigDecimal(row.get(5))));
+                    new BigDecimal(row.get(3)), Integer.parseInt(row.get(4)), new BigDecimal(row.get(5)), null));
             try (Statement statement = connection.createStatement()) { statement.executeUpdate("DELETE FROM sale_lines"); }
             insertSaleLines(connection, values);
         }
-        path = DATA_DIRECTORY.resolve("stock_movements.csv");
+        path = dataDirectory.resolve("stock_movements.csv");
         if (Files.exists(path)) {
             ArrayList<StockMovement> values = new ArrayList<>();
             for (List<String> row : legacyRows(path, MOVEMENT_COLUMNS)) values.add(new StockMovement(Long.parseLong(row.get(0)),
@@ -414,14 +576,14 @@ public final class SqlitePosRepository implements PosRepository {
             try (Statement statement = connection.createStatement()) { statement.executeUpdate("DELETE FROM stock_movements"); }
             insertMovements(connection, values);
         }
-        path = DATA_DIRECTORY.resolve("users.csv");
+        path = dataDirectory.resolve("users.csv");
         if (Files.exists(path)) {
             ArrayList<User> values = new ArrayList<>();
-            for (List<String> row : legacyRows(path, USER_COLUMNS)) values.add(new User(row.get(0), row.get(1), row.get(2)));
+            for (List<String> row : legacyRows(path, USER_COLUMNS)) values.add(new User(row.get(0), row.get(1), row.get(2), Role.OWNER));
             try (Statement statement = connection.createStatement()) { statement.executeUpdate("DELETE FROM users"); }
             insertUsers(connection, values);
         }
-        path = DATA_DIRECTORY.resolve("settings.csv");
+        path = dataDirectory.resolve("settings.csv");
         if (Files.exists(path)) {
             List<List<String>> rows = legacyRows(path, SETTINGS_COLUMNS);
             if (rows.size() != 1) throw new IOException("settings.csv must contain exactly one settings record.");
@@ -467,10 +629,10 @@ public final class SqlitePosRepository implements PosRepository {
         return rows;
     }
 
-    private static void removeLegacyFiles() {
+    private void removeLegacyFiles() {
         for (String file : LEGACY_FILES) {
             try {
-                Files.deleteIfExists(DATA_DIRECTORY.resolve(file));
+                Files.deleteIfExists(dataDirectory.resolve(file));
             } catch (IOException e) {
                 System.err.println("Could not remove migrated " + file + ": " + e.getMessage());
             }

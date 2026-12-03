@@ -74,7 +74,9 @@ public final class StockView {
         history.setPlaceholder(new Label("No stock movements yet.\nRecord a Stock In or Stock Out and it will appear here."));
         com.kofi.pos.ui.common.UiSupport.numeric(quantity);
         VBox log = panel("Movement history", history);
-        HBox body = new HBox(18, new VBox(18, form, resetPanel()), log);
+        VBox left = new VBox(18, form);
+        if (service.isOwner()) left.getChildren().add(resetPanel()); // Restoring defaults is owner-only.
+        HBox body = new HBox(18, left, log);
         form.setPrefWidth(350);
         HBox.setHgrow(log, Priority.ALWAYS);
         root.getChildren().add(body);

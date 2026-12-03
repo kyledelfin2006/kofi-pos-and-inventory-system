@@ -22,7 +22,7 @@ Each requirement below has the same parts: **Where** it lives, the **code** itse
 
 ## 1. Stack — recent activities or transactions
 
-**Where:** [`PosService.java`](src/main/java/com/kofi/pos/service/PosService.java) line 55 — `Stack<Activity> activities`. Pushes at `checkout`, `voidSale`, `moveStock`; rebuilt by `restoreActivities`; read by `recentActivities`.
+**Where:** [`PosService.java`](src/main/java/com/kofi/pos/service/PosService.java) line 70 — `Stack<Activity> activities`. Pushes at `checkout`, `voidSale`, `moveStock`; rebuilt by `restoreActivities`; read by `recentActivities`.
 
 ```java
 private final Stack<Activity> activities = new Stack<>();   // declaration
@@ -53,7 +53,7 @@ public List<Activity> recentActivities() {                  // read newest-first
 
 ## 2. Queue — waiting list / pending requests
 
-**Where:** [`PosService.java`](src/main/java/com/kofi/pos/service/PosService.java) line 56 — `Queue<RestockAlert> restockQueue = new ArrayDeque<>()`; maintained by `refreshRestockQueue`; exposed by `nextRestockAlert` (`peek`), `restockAlerts`, `pendingRestockCount`.
+**Where:** [`PosService.java`](src/main/java/com/kofi/pos/service/PosService.java) line 71 — `Queue<RestockAlert> restockQueue = new ArrayDeque<>()`; maintained by `refreshRestockQueue`; exposed by `nextRestockAlert` (`peek`), `restockAlerts`, `pendingRestockCount`.
 
 ```java
 private final Queue<RestockAlert> restockQueue = new ArrayDeque<>();   // declaration
@@ -122,7 +122,7 @@ public BigDecimal inventoryCostValue() {
 
 ## 4. ArrayList — store and manage records
 
-**Where:** [`PosService.java`](src/main/java/com/kofi/pos/service/PosService.java) lines 49–53.
+**Where:** [`PosService.java`](src/main/java/com/kofi/pos/service/PosService.java) lines 64–68.
 
 ```java
 private final ArrayList<Product> products = new ArrayList<>();
@@ -149,7 +149,7 @@ private final ArrayList<User> users = new ArrayList<>();
 
 ## 5. Linked List — organize and manage a collection of records
 
-**Where:** [`PosService.java`](src/main/java/com/kofi/pos/service/PosService.java) line 54 — `LinkedList<CartLine> cart`; operations in the "cart" section (`addToCart`, `setCartQuantity`, `removeFromCart`, `clearCart`).
+**Where:** [`PosService.java`](src/main/java/com/kofi/pos/service/PosService.java) line 69 — `LinkedList<CartLine> cart`; operations in the "cart" section (`addToCart`, `setCartQuantity`, `removeFromCart`, `clearCart`).
 
 ```java
 private final LinkedList<CartLine> cart = new LinkedList<>();   // declaration
@@ -180,7 +180,7 @@ cart.clear();                                                    // clearCart: e
 
 **Where:**
 - Algorithm: [`SearchAlgorithms.linearSearch`](src/main/java/com/kofi/pos/algorithm/SearchAlgorithms.java) (line 17).
-- Used by: `PosService.sale(receipt)` (find a receipt by number, line 376) and `PosService.searchProducts(query)` (scans every product for a name/SKU match, line 144).
+- Used by: `PosService.sale(receipt)` (find a receipt by number, line 513) and `PosService.searchProducts(query)` (scans every product for a name/SKU match, line 273).
 - Screens that call it: Point of Sale search box, Stock "Find product", Sales & Receipts and Products filters.
 
 ```java
@@ -205,7 +205,7 @@ public static <T> int linearSearch(List<T> items, Predicate<T> matches) {
 
 **Where:**
 - Algorithm: [`SearchAlgorithms.binarySearch`](src/main/java/com/kofi/pos/algorithm/SearchAlgorithms.java) (line 32).
-- Used by: `PosService.binarySearchBySku` (line 164), which backs `findProduct(sku)` and `skuExists(sku, …)`.
+- Used by: `PosService.binarySearchBySku` (line 293), which backs `findProduct(sku)` and `skuExists(sku, …)`.
 
 ```java
 public static <T> int binarySearch(List<T> sortedItems, ToIntFunction<T> compareToKey) {
@@ -287,8 +287,8 @@ public static <T> List<T> selectionSort(List<T> source, Comparator<? super T> or
 
 | Algorithm | Method | Used for | Triggered from |
 |---|---|---|---|
-| **Insertion sort** | `insertionSort` (line 18) | Products by name A–Z; sales newest-first; products by SKU (before binary search); activities by time | Products ▸ "Name A–Z · insertion sort"; Sales ▸ "Newest first · insertion sort"; Reports |
-| **Selection sort** | `selectionSort` (line 36) | Products by stock low→high; sales by highest total | Products ▸ "Stock low to high · selection sort"; Sales ▸ "Highest total · selection sort" |
+| **Insertion sort** | `insertionSort` (line 18) | Products by name A–Z; sales newest-first; products by SKU (before binary search); activities by time | Products ▸ "Name A–Z · insertion sort"; Sales ▸ "Newest first · insertion sort"; Reports ▸ "Best sellers · insertion sort" |
+| **Selection sort** | `selectionSort` (line 36) | Products by stock low→high; sales by highest total | Products ▸ "Stock low to high · selection sort"; Sales ▸ "Highest total · selection sort"; Reports ▸ "Most profitable · selection sort" |
 
 The sort choice is visible in the drop-down labels so the algorithm in use can be demonstrated live. The service methods that call them are `sortProductsByName`, `sortProductsByQuantity`, `sortSalesByDate`, `sortSalesByTotal` in [`PosService.java`](src/main/java/com/kofi/pos/service/PosService.java). The JavaFX tables have their built-in column sorting disabled (`setSortPolicy(ignored -> false)`) so only these algorithms control row order.
 
