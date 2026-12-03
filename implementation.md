@@ -22,7 +22,7 @@ The assignment's employee attendance sentence is a sample project description, n
 - Product SKU is required, unique, uppercased, and at most 30 characters; name is required, trimmed, and at most 100. Category is optional; unit defaults to `pc` and is chosen from `pc, kg, g, L, mL, pack, box`.
 - Cost and selling prices accept non-negative values with at most two decimal places. A selling price below cost warns but does not block saving. Reorder level defaults to 5. Quantity on hand is read-only in the product form.
 - Product deletion removes an unused product with zero stock. If it has stock or sales/stock history, deletion deactivates it so inventory and receipts remain valid; inactive products cannot be sold or selected for new stock movements.
-- POS quantity is a positive integer no greater than available stock. Discount is non-negative and no greater than subtotal. Tender must be at least the total. Subtotal, total, and change are read-only and recomputed after cart edits; invalid tender displays `₱0.00` change.
+- POS quantity is a positive integer no greater than available stock. The only discount is the 20% Senior Citizen or PWD discount, applied to the qualifying quantities, with cardholder name and ID required (this replaced the typed peso discount). Tender must be at least the total. Subtotal, total, and change are read-only and recomputed after cart edits; invalid tender displays `₱0.00` change.
 - Checkout saves a receipt, sale lines, stock decrements, and corresponding stock movements. Receipt numbers use `R-YYYYMMDD-####`. Voiding requires a reason (150 characters maximum), restores the sold quantities, records the reversal, and preserves the original sale as voided.
 - Stock movement quantity is a positive integer. Stock In adds stock. Stock Out and Adjust decrease stock and cannot exceed on-hand quantity. Out and Adjust require a note (200 characters maximum); reference is optional (50 characters maximum).
 - Report dates use `YYYY-MM-DD`, default to today, reject future dates, and require From ≤ To. Store name is required (80 characters); address (150) and receipt footer (200) are optional.
@@ -49,7 +49,7 @@ Sorting and searching required for the assignment will use explicit loops/recurs
 
 ## Local SQL data
 
-`src/main/resources/seed/seed.sql` supplies the default records. On first launch, SQLite creates `data/kofi-pos.db` with tables for products, users, sales, sale lines, stock movements, and settings. Money values are stored as decimal text to preserve exact cents; original list order is stored with each record. Saves update all record types in one transaction. Existing installations migrate their six legacy CSV files once, then remove those files after the database transaction commits. Seed products are the Kofi menu: 16 coffee SKUs (4 drinks x Hot 8/12 oz, Iced 16/22 oz) and 4 food items, with placeholder prices and a starting stock of 50 each. The seed login is `admin` / `admin123`; SQLite stores its salted PBKDF2 password hash, not the plaintext password.
+`src/main/resources/seed/seed.sql` supplies the default records. On first launch, SQLite creates `data/kofi-pos.db` with tables for products, users, sales, sale lines, stock movements, and settings. Money values are stored as decimal text to preserve exact cents; original list order is stored with each record. Saves update all record types in one transaction. Existing installations migrate their six legacy CSV files once, then remove those files after the database transaction commits. Seed products are the Kofi menu: 16 coffee SKUs (4 drinks x Hot 8/12 oz, Iced 16/22 oz) and 4 food items, with placeholder prices and a starting stock of 50 each. The seed logins are `admin` / `admin123` (owner) and `cashier` / `cashier123` (cashier); SQLite stores salted PBKDF2 password hashes, not plaintext passwords.
 
 ## Current project structure
 
@@ -93,7 +93,11 @@ Keep screens in Java code unless a view is substantially clearer in FXML. Persis
 - [x] JUnit tests for the above (`mvn test`).
 - [ ] Click through the new screens and the backup file dialogs by hand.
 
-Not started: order queue, receipt export or printing, held orders, senior/PWD discount.
+Not started: order queue, receipt export or printing, held orders.
+
+- [x] Senior Citizen and PWD 20% discount with optional VAT exemption (schema 3).
+
+- [x] Starter cashier account limited to selling, own receipts, the cash drawer and own password.
 
 ## Completion checklist
 

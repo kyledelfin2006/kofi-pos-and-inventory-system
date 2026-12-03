@@ -8,6 +8,8 @@ import com.kofi.pos.data.StoreData;                // Snapshot exchanged with st
 import com.kofi.pos.model.Activity;                // Dashboard activity entry.
 import com.kofi.pos.model.CartLine;                // One line in the cart.
 import com.kofi.pos.model.CashSession;
+import com.kofi.pos.model.DiscountType;
+import com.kofi.pos.model.Quote;
 import com.kofi.pos.model.ProductPerformance;
 import com.kofi.pos.model.Role;
 import com.kofi.pos.model.Product;                 // Catalogue item.
@@ -53,6 +55,8 @@ public final class PosService {
     private static final List<String> UNITS = List.of("cup", "order", "pc", "pack", "box", "kg", "g", "L", "mL"); // Allowed units.
     private static final DateTimeFormatter RECEIPT_DATE = DateTimeFormatter.ofPattern("yyyyMMdd", Locale.ROOT); // 20261112.
 
+    private static final BigDecimal DISCOUNT_RATE = new BigDecimal("0.20"); // Senior Citizen and PWD.
+    private static final BigDecimal VAT_DIVISOR = new BigDecimal("1.12");   // Prices include 12% VAT.
     private static final int MIN_PASSWORD = 6;
     private static final int MAX_PASSWORD = 128;
 
@@ -141,10 +145,10 @@ public final class PosService {
 
     public boolean isOwner() { return currentUser != null && currentUser.role() == Role.OWNER; }
 
-    /** True while the starter admin password still works, so the sign-in screen may show it. */
-    public boolean hasDefaultLogin() {
-        User admin = findUser("admin");
-        return admin != null && PasswordHasher.verify("admin123", admin.salt(), admin.passwordHash());
+    /** True while a starter password still works, so the sign-in screen may show it. */
+    public boolean hasDefaultLogin(String username, String starterPassword) {
+        User user = findUser(username);
+        return user != null && PasswordHasher.verify(starterPassword, user.salt(), user.passwordHash());
     }
 
     public List<User> users() {
@@ -241,14 +245,25 @@ public final class PosService {
         return result;
     }
 
+    /** Least privilege: the owner sees every receipt, a cashier only their own. */
+    private List<Sale> visibleSales() {
+        ArrayList<Sale> visible = new ArrayList<>();
+        for (Sale sale : sales) if (maySee(sale.cashier())) visible.add(sale);
+        return visible;
+    }
+
+    private boolean maySee(String username) {
+        return isOwner() || (currentUser != null && currentUser.username().equalsIgnoreCase(username));
+    }
+
     /** SORT #1 (insertion sort): receipts newest first. */
     public List<Sale> sortSalesByDate() {
-        return SortAlgorithms.insertionSort(sales, (a, b) -> b.soldAt().compareTo(a.soldAt())); // Reverse chronological.
+        return SortAlgorithms.insertionSort(visibleSales(), (a, b) -> b.soldAt().compareTo(a.soldAt())); // Reverse chronological.
     }
 
     /** SORT #2 (selection sort): receipts by highest total first. */
     public List<Sale> sortSalesByTotal() {
-        return SortAlgorithms.selectionSort(sales, (a, b) -> b.total().compareTo(a.total())); // Largest total first.
+        return SortAlgorithms.selectionSort(visibleSales(), (a, b) -> b.total().compareTo(a.total())); // Largest total first.
     }
 
     public List<StockMovement> movements() { return new ArrayList<>(movements); } // Copy so the UI cannot modify our list.
@@ -359,7 +374,7 @@ public final class PosService {
         for (int i = 0; i < cart.size(); i++) {
             CartLine line = cart.get(i);                         // Existing line.
             Product current = findProduct(line.product().sku()); // Latest product data.
-            if (current != null) cart.set(i, new CartLine(current, line.quantity())); // Swap in the fresh product.
+            if (current != null) cart.set(i, new CartLine(current, line.quantity(), line.qualifying())); // Swap in the fresh product.
         }
     }
 
@@ -409,7 +424,7 @@ public final class PosService {
         for (int i = 0; i < cart.size(); i++) {
             CartLine line = cart.get(i);
             if (line.product().sku().equalsIgnoreCase(sku)) {
-                cart.set(i, new CartLine(product, quantity));         // Replace the line with the new quantity.
+                cart.set(i, new CartLine(product, quantity, Math.min(line.qualifying(), quantity))); // Replace the line.
                 return;
             }
         }
@@ -429,16 +444,46 @@ public final class PosService {
         return Money.of(subtotal);
     }
 
-    /** Subtotal minus discount; returns 0.00 when the discount is invalid. */
-    public BigDecimal total(BigDecimal discount) {
-        BigDecimal cleanDiscount = Money.of(discount);
-        if (cleanDiscount.signum() < 0 || cleanDiscount.compareTo(cartSubtotal()) > 0) return ZERO;
-        return Money.of(cartSubtotal().subtract(cleanDiscount));
+    /** Sets how many units on a line the Senior/PWD cardholder consumes. */
+    public void setQualifyingQuantity(String sku, int qualifying) {
+        for (int i = 0; i < cart.size(); i++) {
+            CartLine line = cart.get(i);
+            if (!line.product().sku().equalsIgnoreCase(sku)) continue;
+            if (qualifying < 0 || qualifying > line.quantity()) {
+                throw new IllegalArgumentException("Discounted quantity must be 0 to " + line.quantity() + ".");
+            }
+            cart.set(i, new CartLine(line.product(), line.quantity(), qualifying));
+            return;
+        }
+        throw new IllegalArgumentException("Cart line was not found.");
+    }
+
+    /** Cart amounts under the chosen discount, worked out to the centavo line by line. */
+    public Quote quote(DiscountType type) {
+        BigDecimal subtotal = ZERO;
+        BigDecimal vatExempt = ZERO;
+        BigDecimal discount = ZERO;
+        for (CartLine line : cart) {
+            subtotal = subtotal.add(Money.of(line.product().sellingPrice().multiply(BigDecimal.valueOf(line.quantity()))));
+            BigDecimal[] relief = relief(type, line.product().sellingPrice(), line.qualifying());
+            vatExempt = vatExempt.add(relief[0]);
+            discount = discount.add(relief[1]);
+        }
+        return new Quote(Money.of(subtotal), Money.of(vatExempt), Money.of(discount),
+                Money.of(subtotal.subtract(vatExempt).subtract(discount)));
+    }
+
+    /** {VAT removed, 20% discount} for the qualifying units of one line. */
+    private BigDecimal[] relief(DiscountType type, BigDecimal unitPrice, int qualifying) {
+        if (type == DiscountType.NONE || qualifying == 0) return new BigDecimal[] {ZERO, ZERO};
+        BigDecimal gross = Money.of(unitPrice.multiply(BigDecimal.valueOf(qualifying)));
+        BigDecimal base = settings.vatRegistered() ? gross.divide(VAT_DIVISOR, 2, RoundingMode.HALF_UP) : gross;
+        return new BigDecimal[] {gross.subtract(base), base.multiply(DISCOUNT_RATE).setScale(2, RoundingMode.HALF_UP)};
     }
 
     /** Change to hand back, or 0.00 when the tender is too small. */
-    public BigDecimal change(BigDecimal discount, BigDecimal tender) {
-        BigDecimal total = total(discount);
+    public BigDecimal change(DiscountType type, BigDecimal tender) {
+        BigDecimal total = quote(type).total();
         if (tender == null || tender.compareTo(total) < 0 || total.signum() == 0) return ZERO;
         return Money.of(tender.subtract(total));
     }
@@ -446,14 +491,23 @@ public final class PosService {
     // ------------------------------------------------------------------ checkout and voids
 
     /** Records one receipt, decrements stock, and adds the corresponding movement audit rows. */
-    public Sale checkout(String cashier, BigDecimal discount, BigDecimal tender) throws IOException {
+    public Sale checkout(String cashier, DiscountType type, String holderName, String idNumber,
+                         BigDecimal tender) throws IOException {
+        requireSignedIn();
         if (cart.isEmpty()) throw new IllegalArgumentException("Add a product before checkout.");
-        validatePrice(discount, "Discount");
+        if (type == null) throw new IllegalArgumentException("Choose a discount option.");
+        String name = type == DiscountType.NONE || holderName == null ? "" : holderName.trim();
+        String id = type == DiscountType.NONE || idNumber == null ? "" : idNumber.trim();
+        if (type != DiscountType.NONE) {
+            if (name.isEmpty() || name.length() > 100) throw new IllegalArgumentException("Cardholder name is required and limited to 100 characters.");
+            if (id.isEmpty() || id.length() > 50) throw new IllegalArgumentException("ID number is required and limited to 50 characters.");
+            if (cart.stream().allMatch(line -> line.qualifying() == 0)) {
+                throw new IllegalArgumentException("Enter the quantity the cardholder consumes.");
+            }
+        }
         validatePrice(tender, "Cash tendered");
-        BigDecimal subtotal = cartSubtotal();
-        BigDecimal cleanDiscount = Money.of(discount);
-        if (cleanDiscount.compareTo(subtotal) > 0) throw new IllegalArgumentException("Discount cannot exceed subtotal.");
-        BigDecimal total = Money.of(subtotal.subtract(cleanDiscount));
+        Quote quote = quote(type);
+        BigDecimal total = quote.total();
         if (tender.compareTo(total) < 0) throw new IllegalArgumentException("Cash tendered must be at least the total.");
 
         LocalDateTime now = now();                              // One timestamp for the whole sale.
@@ -465,10 +519,14 @@ public final class PosService {
                 throw new IllegalArgumentException("Stock changed. Review the cart before checkout.");
             }
             BigDecimal lineTotal = Money.of(product.sellingPrice().multiply(BigDecimal.valueOf(cartLine.quantity())));
-            lines.add(new SaleLine(receipt, product.sku(), product.displayName(), product.sellingPrice(), cartLine.quantity(), lineTotal, product.costPrice()));
+            lines.add(new SaleLine(receipt, product.sku(), product.displayName(), product.sellingPrice(), cartLine.quantity(), lineTotal, product.costPrice(),
+                    type == DiscountType.NONE ? 0 : cartLine.qualifying(),
+                    relief(type, product.sellingPrice(), cartLine.qualifying())[1],
+                    relief(type, product.sellingPrice(), cartLine.qualifying())[0]));
         }
 
-        Sale sale = new Sale(receipt, now, cashier, subtotal, cleanDiscount, total, Money.of(tender), Money.of(tender.subtract(total)), "COMPLETED", "");
+        Sale sale = new Sale(receipt, now, cashier, quote.subtotal(), quote.discount(), total, Money.of(tender),
+                Money.of(tender.subtract(total)), "COMPLETED", "", type, name, id, quote.vatExempt());
         for (SaleLine line : lines) {                           // Apply stock changes only after all checks passed.
             Product product = findProduct(line.sku());
             products.set(products.indexOf(product), product.withQuantity(product.qtyOnHand() - line.quantity()));
@@ -545,6 +603,7 @@ public final class PosService {
 
     /** Applies a manual stock movement and refreshes the low-stock queue. */
     public void moveStock(String sku, String type, int quantity, String reason, String reference) throws IOException {
+        requireOwner();
         Product product = findProduct(sku);
         if (product == null || !product.active()) throw new IllegalArgumentException("Choose an active product.");
         if (!Set.of("Stock In", "Stock Out", "Adjust").contains(type)) throw new IllegalArgumentException("Choose a movement type.");
@@ -654,8 +713,9 @@ public final class PosService {
             BigDecimal discountLeft = sale.discount();
             for (int i = 0; i < lines.size(); i++) {
                 SaleLine line = lines.get(i);
-                // Share the receipt discount by line value; the last line takes the rounding remainder.
-                BigDecimal share = i == lines.size() - 1 || sale.subtotal().signum() == 0 ? discountLeft
+                // Use the line's own relief. Older receipts share the discount by value; the last line takes the remainder.
+                BigDecimal share = line.lineDiscount() != null ? line.lineDiscount().add(line.lineVatExempt())
+                        : i == lines.size() - 1 || sale.subtotal().signum() == 0 ? discountLeft
                         : sale.discount().multiply(line.lineTotal()).divide(sale.subtotal(), 2, RoundingMode.DOWN);
                 discountLeft = discountLeft.subtract(share);
                 BigDecimal net = line.lineTotal().subtract(share);
@@ -689,13 +749,19 @@ public final class PosService {
         return index < 0 ? Optional.empty() : Optional.of(cashSessions.get(index));
     }
 
-    /** All sessions, newest first. */
+    /** Sessions this account may see, newest first: all for the owner, otherwise those they closed. */
     public List<CashSession> cashSessions() {
-        return SortAlgorithms.insertionSort(cashSessions, (a, b) -> Long.compare(b.id(), a.id()));
+        List<CashSession> visible = cashSessions.stream().filter(s -> maySee(s.closedBy())).toList();
+        return SortAlgorithms.insertionSort(visible, (a, b) -> Long.compare(b.id(), a.id()));
     }
 
-    /** Completed sales made since the open session started (zero when none is open). */
+    /** Completed sales since the open session started. Owner only, so cashiers count without knowing the target. */
     public BigDecimal openSessionSales() {
+        requireOwner();
+        return salesSinceOpening();
+    }
+
+    private BigDecimal salesSinceOpening() {
         CashSession open = openCashSession().orElse(null);
         BigDecimal sum = ZERO;
         if (open == null) return sum;
@@ -721,7 +787,7 @@ public final class PosService {
         validatePrice(countedCash, "Counted cash");
         CashSession open = openCashSession().orElseThrow(() -> new IllegalArgumentException("The cash drawer is not open."));
         CashSession closed = new CashSession(open.id(), open.openedAt(), open.openedBy(), open.openingFloat(), now(),
-                currentUser.username(), openSessionSales(), open.refunds(), Money.of(countedCash));
+                currentUser.username(), salesSinceOpening(), open.refunds(), Money.of(countedCash));
         cashSessions.set(cashSessions.indexOf(open), closed);
         saveAll();
         return closed;
@@ -737,7 +803,7 @@ public final class PosService {
         String footer = value.receiptFooter() == null ? "" : value.receiptFooter().trim();
         if (storeName.isEmpty() || storeName.length() > 80) throw new IllegalArgumentException("Store name is required and limited to 80 characters.");
         if (address.length() > 150 || footer.length() > 200) throw new IllegalArgumentException("Check the address and footer character limits.");
-        settings = new Settings(storeName, address, footer);
+        settings = new Settings(storeName, address, footer, value.vatRegistered());
         saveAll();
     }
 

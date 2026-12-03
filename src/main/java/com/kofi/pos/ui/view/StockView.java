@@ -75,7 +75,7 @@ public final class StockView {
         com.kofi.pos.ui.common.UiSupport.numeric(quantity);
         VBox log = panel("Movement history", history);
         VBox left = new VBox(18, form);
-        if (service.isOwner()) left.getChildren().add(resetPanel()); // Restoring defaults is owner-only.
+        left.getChildren().add(resetPanel()); // The whole screen is owner-only.
         HBox body = new HBox(18, left, log);
         form.setPrefWidth(350);
         HBox.setHgrow(log, Priority.ALWAYS);

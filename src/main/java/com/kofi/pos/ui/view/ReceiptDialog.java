@@ -44,8 +44,14 @@ public final class ReceiptDialog {
         for (SaleLine line : service.saleLines(sale.receiptNo())) { // One text line per purchased item.
             receipt.getChildren().add(new Label(line.productName() + "  ×  " + line.quantity() + "  ·  " + peso(line.lineTotal())));
         }
-        receipt.getChildren().addAll(new Separator(), new Label("Subtotal  " + peso(sale.subtotal())),
-                new Label("Discount  " + peso(sale.discount())), new Label("TOTAL  " + peso(sale.total())),
+        receipt.getChildren().addAll(new Separator(), new Label("Subtotal  " + peso(sale.subtotal())));
+        if (sale.discountType() != com.kofi.pos.model.DiscountType.NONE) {
+            receipt.getChildren().addAll(new Label("VAT exempt  " + peso(sale.vatExempt())),
+                    new Label(sale.discountType().label() + "  " + peso(sale.discount())),
+                    new Label("Name: " + sale.holderName()), new Label("ID no.: " + sale.idNumber()),
+                    new Label("Signature: ____________________"));
+        } else receipt.getChildren().add(new Label("Discount  " + peso(sale.discount())));
+        receipt.getChildren().addAll(new Label("TOTAL  " + peso(sale.total())),
                 new Label("Cash  " + peso(sale.cashTendered())), new Label("Change  " + peso(sale.changeAmount()))); // Totals block.
         if (sale.status().equals("VOID")) receipt.getChildren().add(new Label("VOID · " + sale.voidReason())); // Void banner.
         if (!service.settings().receiptFooter().isBlank()) receipt.getChildren().add(new Label(service.settings().receiptFooter())); // Footer.

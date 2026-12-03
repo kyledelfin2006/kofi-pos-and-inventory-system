@@ -24,7 +24,7 @@ At runtime, the app works without internet. It keeps live records in Java collec
 - **Count the cash drawer:** Open a shift with its starting cash, then count it at closing to see whether it is short or over.
 - **See what earns:** Rank best sellers and most profitable products, with gross profit for any date range.
 - **Protect the shop's records:** Give cashiers their own accounts, and back up or restore the database from Settings.
-- **Ring up a sale:** Find products by name or SKU, edit quantities, apply a discount, enter cash tendered, and see the change due.
+- **Ring up a sale:** Find products by name or SKU, edit quantities, apply the Senior Citizen or PWD discount, enter cash tendered, and see the change due.
 - **Manage the menu:** Add, edit, search, sort, deactivate, or remove products.
 - **Track stock:** Record stock coming in, stock going out, and adjustments; review movement history and low-stock alerts.
 - **Review transactions:** Search and sort sales, open receipt details, or void a sale with a reason and restore its stock.
@@ -59,18 +59,36 @@ To open the project in an IDE, import it as a Maven project and run `com.kofi.po
 - **Username:** `admin`
 - **Password:** `admin123`
 
-This is an owner account. Change its password under **Settings → My password** before real use; the sign-in screen stops showing the demo login once you do.
+A cashier account is also included: `cashier` / `cashier123`.
+
+`admin` is the owner. Both passwords are public, so change them under **Settings → My password** (or **Accounts**) before real use; the sign-in screen stops showing each demo login once its password changes. Existing databases get the cashier account once, on upgrade, and you can remove it.
 
 ## Accounts and roles
 
 | Can do | Owner | Cashier |
 |---|---|---|
-| Sell, record stock movements, view receipts, use the cash drawer, change own password | Yes | Yes |
-| Manage products, void sales, restore default stock | Yes | No |
+| Sell, use the cash drawer, change own password | Yes | Yes |
+| View receipts and closed shifts | All | Own only |
+| Overview, products, stock, voids | Yes | No |
 | Reports, cost figures, store settings, accounts | Yes | No |
 | Backup, restore, reset data | Yes | No |
 
 The owner adds, removes and sets passwords for accounts in **Settings → Accounts**. Passwords need 6 to 128 characters. There is no recovery for a forgotten password if no other owner account exists, so keep a second owner account or note the password somewhere safe.
+
+## Senior Citizen and PWD discount
+
+1. On Point of Sale, set **Discount type** to Senior Citizen (20%) or PWD (20%).
+2. Enter the cardholder name and ID number.
+3. In **20% qty**, enter how many units of each item the cardholder personally consumes.
+
+Only those units are discounted. One discount type and one cardholder apply per receipt. There is no custom peso discount.
+
+| Shop setting | Calculation for a ₱112 item |
+|---|---|
+| Not VAT-registered (default) | 20% off the price: pay ₱89.60 |
+| VAT-registered (**Settings**) | Remove 12% VAT (÷ 1.12), then 20% off: pay ₱80.00 |
+
+Amounts are rounded to the centavo per line. Confirm these rules with your accountant before real use. Cardholder names and ID numbers are stored in the database and its backups, and appear on receipts that any signed-in user can open.
 
 ## Cash drawer
 
@@ -78,17 +96,19 @@ The owner adds, removes and sets passwords for accounts in **Settings → Accoun
 2. Sell as usual.
 3. At closing, count the drawer, enter the amount and choose **Close drawer**.
 
+Cashiers count blind: while the shift is open they do not see cash sales, expected cash or the difference. The result appears once the shift is closed and can no longer be changed. The owner sees the figures at any time.
+
 Expected cash is opening cash + completed sales during the shift − refunds. Voiding a sale from before the shift counts as a refund in the open shift; closed shifts never change. The app does not record other cash taken from or added to the drawer, and sales made while the drawer is closed belong to no shift.
 
 ## Profit report
 
-**Reports → Product performance** ranks products by units sold or gross profit. Each receipt discount is shared across its lines, and profit uses the cost price at the time of sale. Sales recorded before this feature have no stored cost and are shown as unknown rather than counted.
+**Reports → Product performance** ranks products by units sold or gross profit. Profit takes off each line's own discount and VAT exemption (older receipts share their discount across lines) and uses the cost price at the time of sale. Sales recorded before this feature have no stored cost and are shown as unknown rather than counted.
 
 ## Keyboard shortcuts
 
 | Keys | Action |
 |---|---|
-| Ctrl+1 to Ctrl+8 | Switch between Overview, Point of Sale, Products, Stock, Sales & Receipts, Reports, Settings and Cash Drawer (cashiers have no Products or Reports) |
+| Ctrl+1 to Ctrl+8 | Switch between Overview, Point of Sale, Products, Stock, Sales & Receipts, Reports, Settings and Cash Drawer (cashiers have only Point of Sale, Sales & Receipts, Settings and Cash Drawer) |
 | Ctrl+F or `/` | Move to the search box on the current screen |
 | Ctrl+Enter | Complete the sale on Point of Sale (when the payment is valid) |
 | Enter | Run the screen's main action, for example Complete sale from the cash field |

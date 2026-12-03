@@ -23,5 +23,7 @@ INSERT INTO products (position, sku, name, category, variant, size_oz, unit, cos
 SELECT position, sku, name, category, variant, size_oz, unit, cost_price, selling_price, reorder_level, qty_on_hand, active, image FROM default_products;
 INSERT INTO users (position, username, salt, password_hash) VALUES
 (0, 'admin', 'Y2MxMDQtcG9zLWRlbW8tc2FsdC0yMDI2', '5a4ff5d47489863fddafc852822d91eba2084950477b825d5fda37602063c5e8');
+INSERT INTO users (position, username, salt, password_hash, role) VALUES
+(1, 'cashier', 'a29maS1jYXNoaWVyLWRlbW8tc2FsdDI2', '80bbfdc3632becaae2fb973851dc0dd23503bea1305e90a94619700cc2dbd4f5', 'CASHIER');
 INSERT INTO settings (id, store_name, store_address, receipt_footer) VALUES
 (1, 'Kofi', 'Your cafe address here', 'Thank you! Enjoy your coffee.');
