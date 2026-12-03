@@ -5,7 +5,7 @@ import com.kofi.pos.service.PosService;       // Business layer.
 import com.kofi.pos.ui.common.AssetLoader;   // Logo and picture loading.
 import com.kofi.pos.ui.common.Dialogs;       // Styled confirmation dialogs.
 import com.kofi.pos.ui.common.NavIcons;      // Sidebar icons.
-import com.kofi.pos.ui.common.Toast;         // Bottom-right messages.
+import com.kofi.pos.ui.common.Toast;         // Top-right messages.
 import com.kofi.pos.ui.view.DashboardView;    // Overview screen.
 import com.kofi.pos.ui.view.PointOfSaleView;  // Checkout screen.
 import com.kofi.pos.ui.view.ProductView;      // Product maintenance screen.
@@ -36,7 +36,7 @@ import static com.kofi.pos.ui.common.UiSupport.field;          // Labelled input
 import static com.kofi.pos.ui.common.UiSupport.limitFormatter; // Max-length filter.
 import static com.kofi.pos.ui.common.UiSupport.showFieldError; // Error display helper.
 
-/** JavaFX application shell: login, sidebar, top bar; screen behavior lives in the ui.view package. */
+/** JavaFX application shell: login, sidebar; screen behavior lives in the ui.view package. */
 public final class PosApp extends Application {
     /** Sidebar entries; the text is also the key used by {@link #showModule(String)}. */
     /** Full product name shown in window titles. */
@@ -48,9 +48,8 @@ public final class PosApp extends Application {
     private Stage stage;                 // The single window.
     private PosService service;          // Business layer shared by all screens.
     private String cashier;              // Username of the signed-in user.
-    private BorderPane appShell;         // Layout: sidebar left, top bar top, content centre.
+    private BorderPane appShell;         // Layout: sidebar left, content centre.
     private StackPane contentHost;       // Holds whichever screen is active.
-    private Label pageTitle;             // Title in the top bar.
     private final Toast toast = new Toast(); // Messages shown over the app.
     private Node currentView;           // The screen being shown (searched for its search box).
     private PointOfSaleView activePosView; // Non-null only while the checkout screen is showing.
@@ -166,14 +165,13 @@ public final class PosApp extends Application {
         username.requestFocus(); // Cursor starts in the username box.
     }
 
-    /** Builds the main layout (sidebar + top bar + content) and opens the given module. */
+    /** Builds the main layout (sidebar + content) and opens the given module. */
     private void showShell(String module) {
         appShell = new BorderPane();
         appShell.getStyleClass().add("app-root");
         contentHost = new StackPane();
         contentHost.getStyleClass().add("content-host");
         appShell.setLeft(buildNavigation());
-        appShell.setTop(buildTopBar());
         appShell.setCenter(contentHost);
         StackPane shellRoot = new StackPane(appShell, toast.node()); // Toasts float above the layout.
         stage.setTitle(APP_NAME);
@@ -251,7 +249,7 @@ public final class PosApp extends Application {
         return button;
     }
 
-    /** Builds the left sidebar with module buttons and the Exit button. */
+    /** Builds the left sidebar: module buttons, signed-in user, Sign out and Exit. */
     private VBox buildNavigation() {
         ImageView brand = AssetLoader.view(AssetLoader.resource(AssetLoader.LOGO_TEXT, 360), 150); // Kofi wordmark.
         Label kind = new Label("POS & INVENTORY");
@@ -272,6 +270,15 @@ public final class PosApp extends Application {
         Label local = new Label("Works without internet\nRecords saved to local database");
         local.getStyleClass().add("nav-footnote");
         local.setPadding(new Insets(14, 18, 20, 18));
+        Label user = new Label("Signed in as " + cashier);
+        user.getStyleClass().add("nav-user");
+        user.setPadding(new Insets(0, 18, 6, 23));
+        Button signOut = navButton("Sign out", "Sign out", "");
+        signOut.setOnAction(event -> {
+            service.clearCart();    // Discard any unfinished sale.
+            pendingStockSku = null;
+            showLogin();
+        });
         Button quit = navButton("Exit application", "Exit", "");
         quit.setOnAction(event -> {
             if (!service.cart().isEmpty()) { // Warn before throwing away an unfinished sale.
@@ -281,42 +288,19 @@ public final class PosApp extends Application {
             }
             stage.close();
         });
-        VBox nav = new VBox(brandBox, new Separator(), links, spacer, quit, local);
+        VBox nav = new VBox(brandBox, new Separator(), links, spacer, user, signOut, quit, local);
         nav.getStyleClass().add("sidebar");
         nav.setPrefWidth(224);
         return nav;
     }
 
-    /** Builds the top bar: page title, status text, signed-in chip, sign-out button. */
-    private HBox buildTopBar() {
-        pageTitle = new Label();
-        pageTitle.getStyleClass().add("topbar-title");
-        Region spacer = new Region();
-        HBox.setHgrow(spacer, Priority.ALWAYS);
-        Label user = new Label("Signed in as  " + cashier);
-        user.getStyleClass().add("user-chip");
-        Button exit = new Button("Sign out");
-        exit.getStyleClass().add("quiet-button");
-        exit.setOnAction(event -> {
-            service.clearCart();    // Discard any unfinished sale.
-            pendingStockSku = null;
-            showLogin();
-        });
-        HBox bar = new HBox(18, pageTitle, spacer, user, exit);
-        bar.setAlignment(Pos.CENTER_LEFT);
-        bar.setPadding(new Insets(16, 24, 16, 28));
-        bar.getStyleClass().add("topbar");
-        return bar;
-    }
-
     /** Swaps the centre of the window to the requested screen and highlights its sidebar button. */
     private void showModule(String module) {
         activePosView = null;          // Only set again when the POS screen is chosen.
-        pageTitle.setText(module);
         Node view = switch (module) {  // Pick the screen class for this module name.
             case "Overview" -> new DashboardView(service, this::openStock).build();
             case "Point of Sale" -> {
-                activePosView = new PointOfSaleView(service, cashier, this::showNotice,
+                activePosView = new PointOfSaleView(service, cashier, this::showNotice, toast,
                         sale -> new ReceiptDialog(service, stage).show(sale));
                 yield activePosView.build();
             }
@@ -362,7 +346,7 @@ public final class PosApp extends Application {
         showModule("Settings");
     }
 
-    /** Shows a short confirmation toast at the bottom right. */
+    /** Shows a short confirmation toast at the top right. */
     private void showNotice(String message) {
         toast.success(message);
     }

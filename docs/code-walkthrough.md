@@ -9,7 +9,7 @@ This guide follows the main execution paths; every Java file additionally carrie
 3. The constructor finds the next stock movement ID, rebuilds the recent activity `Stack`, then refreshes the FIFO restock `Queue`.
 4. [`showLogin`](../src/main/java/com/kofi/pos/app/PosApp.java) trims and bounds the username, then calls `authenticate` when the user submits.
 5. [`authenticate`](../src/main/java/com/kofi/pos/service/PosService.java) finds the local account and compares a PBKDF2 hash using `MessageDigest.isEqual`.
-6. [`showShell`](../src/main/java/com/kofi/pos/app/PosApp.java) creates the sidebar, top bar, and module content host, places the `Toast` layer above them, and registers the keyboard shortcuts (`installShortcuts`: Ctrl+1 to Ctrl+7, Ctrl+F, `/`, Ctrl+Enter). `showModule` moves the cursor to the screen's search box when it has one.
+6. [`showShell`](../src/main/java/com/kofi/pos/app/PosApp.java) creates the sidebar and module content host, places the `Toast` layer above them, and registers the keyboard shortcuts (`installShortcuts`: Ctrl+1 to Ctrl+7, Ctrl+F, `/`, Ctrl+Enter). `showModule` moves the cursor to the screen's search box when it has one.
 7. [`showModule`](../src/main/java/com/kofi/pos/app/PosApp.java) selects a view class, gives it only the collaborators it needs, wraps the view in a `ScrollPane`, and updates the active navigation style.
 
 ## Product editing

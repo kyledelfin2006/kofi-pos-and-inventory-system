@@ -92,11 +92,13 @@ Coffee brown is reserved for primary actions and active states. The near-black r
 
 Use the native sans-serif stack for every screen. Headings separate modules from field labels without theatrical scale changes. Keep currency and quantity values on a compact, readable scale.
 
+**Checkout sizes.** On the POS payment area, Subtotal and Discount use 15px labels with 16px amounts. Total, Cash tendered and Change use 18px bold labels with 24px bold amounts. All amounts are right-aligned, Change turns green only when the sale can be completed, field errors are 13px and "Complete sale" is 17px.
+
 **The Working Scale Rule.** Keep labels and table data compact; reserve the largest type for the current screen heading and key totals.
 
 ## Layout
 
-Use a persistent left navigation rail and a simple top bar. The POS places the product search and results beside the active cart and payment fields. Product and stock work uses a table beside its editing form; detail screens keep receipt data close to the selected record.
+Use a persistent left navigation rail, with the signed-in user and Sign out at its foot; there is no top bar, so each page heading is the only title. The POS places the product search and results beside the active cart and payment fields. Product and stock work uses a table beside its editing form; detail screens keep receipt data close to the selected record.
 
 **The Flow Rule.** Keep the next action beside the data it changes.
 
@@ -112,7 +114,7 @@ Use gently rounded corners for fields, buttons, and panels. Read-only fields use
 
 Buttons share one shape and clear primary, secondary, quiet, and destructive roles. Inputs use a neutral border, a visible brown focus state, and a red invalid state. Tables use restrained striping and a tinted selection row; money and quantity columns are right-aligned, and low or out-of-stock rows say "Low" or "Out" in words as well as colour. Navigation uses an outline icon, light text and its shortcut on the dark rail, with a coffee-brown active row.
 
-**Messages.** Confirmations appear as a toast at the bottom right and fade after about three seconds; an error toast stays until clicked. Confirmation dialogs name their action ("Delete product", "Reset data"), turn the action button red when it is destructive, and never make a destructive action the Enter default. Field errors stay beside the field and appear only after the field has been edited or left, so a blank form is not shown in red.
+**Messages.** Confirmations appear as a card at the top right, with a round symbol badge and a title, and fade after about three seconds; an error card stays until clicked. Adding, removing and clearing cart items show one card that is replaced in place, with a count for repeats; removal is brown, not red. Confirmation dialogs name their action ("Delete product", "Reset data"), turn the action button red when it is destructive, and never make a destructive action the Enter default. Field errors stay beside the field and appear only after the field has been edited or left, so a blank form is not shown in red.
 
 **Keyboard.** Every control shows one brown focus ring. Ctrl+1 to Ctrl+7 switch screens, Ctrl+F or `/` focus the screen's search box, Ctrl+Enter completes a sale, and Esc clears the current form. Screens with a search box open with the cursor in it.
 
