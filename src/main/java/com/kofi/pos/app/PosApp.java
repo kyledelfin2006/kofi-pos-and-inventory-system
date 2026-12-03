@@ -6,7 +6,6 @@ import com.kofi.pos.ui.common.AssetLoader;   // Logo and picture loading.
 import com.kofi.pos.ui.common.Dialogs;       // Styled confirmation dialogs.
 import com.kofi.pos.ui.common.NavIcons;      // Sidebar icons.
 import com.kofi.pos.ui.common.Toast;         // Top-right messages.
-import com.kofi.pos.ui.view.CashDrawerView;   // End-of-day cash count.
 import com.kofi.pos.ui.view.DashboardView;    // Overview screen.
 import com.kofi.pos.ui.view.PointOfSaleView;  // Checkout screen.
 import com.kofi.pos.ui.view.ProductView;      // Product maintenance screen.
@@ -44,9 +43,9 @@ public final class PosApp extends Application {
     private static final String APP_NAME = "Kofi: POS & Inventory Management System";
 
     private static final List<String> MODULES = List.of(
-            "Overview", "Point of Sale", "Products", "Stock", "Sales & Receipts", "Reports", "Settings", "Cash Drawer");
+            "Overview", "Point of Sale", "Products", "Stock", "Sales & Receipts", "Reports", "Settings");
     /** Least privilege: the only screens a cashier can open. "Settings" shows just their password. */
-    private static final List<String> CASHIER_MODULES = List.of("Point of Sale", "Sales & Receipts", "Settings", "Cash Drawer");
+    private static final List<String> CASHIER_MODULES = List.of("Point of Sale", "Sales & Receipts", "Settings");
 
     private Stage stage;                 // The single window.
     private PosService service;          // Business layer shared by all screens.
@@ -189,9 +188,9 @@ public final class PosApp extends Application {
         showModule(module);
     }
 
-    /** Keyboard shortcuts: Ctrl+1..8 switch screens, Ctrl+F or / focus search, Ctrl+Enter completes a sale. */
+    /** Keyboard shortcuts: Ctrl+1..7 switch screens, Ctrl+F or / focus search, Ctrl+Enter completes a sale. */
     private void installShortcuts(Scene shellScene) {
-        KeyCode[] digits = {KeyCode.DIGIT1, KeyCode.DIGIT2, KeyCode.DIGIT3, KeyCode.DIGIT4, KeyCode.DIGIT5, KeyCode.DIGIT6, KeyCode.DIGIT7, KeyCode.DIGIT8};
+        KeyCode[] digits = {KeyCode.DIGIT1, KeyCode.DIGIT2, KeyCode.DIGIT3, KeyCode.DIGIT4, KeyCode.DIGIT5, KeyCode.DIGIT6, KeyCode.DIGIT7};
         for (int i = 0; i < MODULES.size(); i++) {
             String module = MODULES.get(i);
             shellScene.getAccelerators().put(new KeyCodeCombination(digits[i], KeyCombination.CONTROL_DOWN), () -> showModule(module));
@@ -323,7 +322,6 @@ public final class PosApp extends Application {
             case "Sales & Receipts" -> new SalesView(service, stage, this::showNotice).build();
             case "Reports" -> new ReportsView(service).build();
             case "Settings" -> new SettingsView(service, stage, this::showNotice, this::showModule, this::settingsSaved, this::signOut).build();
-            case "Cash Drawer" -> new CashDrawerView(service, stage, this::showNotice, () -> showModule("Cash Drawer")).build();
             default -> new DashboardView(service, this::openStock).build();
         };
         currentView = view;

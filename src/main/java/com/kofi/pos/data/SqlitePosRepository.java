@@ -1,6 +1,5 @@
 package com.kofi.pos.data;
 
-import com.kofi.pos.model.CashSession;
 import com.kofi.pos.model.DiscountType;
 import com.kofi.pos.model.Product;
 import com.kofi.pos.model.Role;
@@ -33,7 +32,7 @@ public final class SqlitePosRepository implements PosRepository {
     private static final String DATABASE_FILE = "kofi-pos.db";
     /** Copy of the data as it was just before the latest restore. */
     private static final String SAFETY_FILE = "kofi-pos-before-restore.db";
-    /** Stored in PRAGMA user_version. 1 (reported as 0) = original tables; 2 = roles, line costs, cash sessions;
+    /** Stored in PRAGMA user_version. 1 (reported as 0) = original tables; 2 = roles, line costs, cash sessions (feature since removed; old tables are left alone);
      *  3 = Senior/PWD discount details and VAT setting;
      *  4 = starter cashier account. */
     private static final int SCHEMA_VERSION = 4;
@@ -85,7 +84,6 @@ public final class SqlitePosRepository implements PosRepository {
             insertMovements(connection, data.movements());
             insertUsers(connection, data.users());
             insertSettings(connection, data.settings());
-            insertCashSessions(connection, data.cashSessions());
             return null;
         });
     }
@@ -196,7 +194,6 @@ public final class SqlitePosRepository implements PosRepository {
             if (!hasColumn(connection, "sale_lines", "unit_cost")) {
                 statement.executeUpdate("ALTER TABLE sale_lines ADD COLUMN unit_cost TEXT"); // NULL = unknown.
             }
-            statement.executeUpdate("CREATE TABLE IF NOT EXISTS cash_sessions (position INTEGER NOT NULL, id INTEGER PRIMARY KEY, opened_at TEXT NOT NULL, opened_by TEXT NOT NULL, opening_float TEXT NOT NULL, closed_at TEXT, closed_by TEXT NOT NULL, cash_sales TEXT NOT NULL, refunds TEXT NOT NULL, counted_cash TEXT)");
             addColumn(connection, "sales", "discount_type", "TEXT NOT NULL DEFAULT 'NONE'");
             addColumn(connection, "sales", "holder_name", "TEXT NOT NULL DEFAULT ''");
             addColumn(connection, "sales", "id_number", "TEXT NOT NULL DEFAULT ''");
@@ -331,7 +328,7 @@ public final class SqlitePosRepository implements PosRepository {
         List<User> users = readUsers(connection);
         Settings settings = readSettings(connection);
         if (settings == null) throw new IOException("The database has no store settings record.");
-        return new StoreData(products, sales, saleLines, movements, users, settings, readCashSessions(connection));
+        return new StoreData(products, sales, saleLines, movements, users, settings);
     }
 
     private static String productSelect(String table) {
@@ -417,38 +414,6 @@ public final class SqlitePosRepository implements PosRepository {
         return text == null ? null : new BigDecimal(text);
     }
 
-    private static List<CashSession> readCashSessions(Connection connection) throws SQLException {
-        ArrayList<CashSession> values = new ArrayList<>();
-        try (PreparedStatement statement = connection.prepareStatement("SELECT * FROM cash_sessions ORDER BY position");
-             ResultSet rows = statement.executeQuery()) {
-            while (rows.next()) {
-                String closedAt = rows.getString("closed_at");
-                values.add(new CashSession(rows.getLong("id"), LocalDateTime.parse(rows.getString("opened_at")),
-                        rows.getString("opened_by"), decimal(rows, "opening_float"),
-                        closedAt == null ? null : LocalDateTime.parse(closedAt), rows.getString("closed_by"),
-                        decimal(rows, "cash_sales"), decimal(rows, "refunds"), optionalDecimal(rows, "counted_cash")));
-            }
-        }
-        return values;
-    }
-
-    private static void insertCashSessions(Connection connection, List<CashSession> values) throws SQLException {
-        String sql = "INSERT INTO cash_sessions (position, id, opened_at, opened_by, opening_float, closed_at, closed_by, cash_sales, refunds, counted_cash) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
-        try (PreparedStatement statement = connection.prepareStatement(sql)) {
-            for (int i = 0; i < values.size(); i++) {
-                CashSession s = values.get(i); statement.setInt(1, i); statement.setLong(2, s.id());
-                statement.setString(3, s.openedAt().toString()); statement.setString(4, s.openedBy());
-                statement.setString(5, s.openingFloat().toPlainString());
-                statement.setString(6, s.closedAt() == null ? null : s.closedAt().toString());
-                statement.setString(7, s.closedBy()); statement.setString(8, s.cashSales().toPlainString());
-                statement.setString(9, s.refunds().toPlainString());
-                statement.setString(10, s.countedCash() == null ? null : s.countedCash().toPlainString());
-                statement.addBatch();
-            }
-            statement.executeBatch();
-        }
-    }
-
     private static void clearLiveData(Connection connection) throws SQLException {
         try (Statement statement = connection.createStatement()) {
             statement.executeUpdate("DELETE FROM products");
@@ -457,7 +422,6 @@ public final class SqlitePosRepository implements PosRepository {
             statement.executeUpdate("DELETE FROM stock_movements");
             statement.executeUpdate("DELETE FROM users");
             statement.executeUpdate("DELETE FROM settings");
-            statement.executeUpdate("DELETE FROM cash_sessions");
         }
     }
 

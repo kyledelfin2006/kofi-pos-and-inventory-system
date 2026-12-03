@@ -59,6 +59,7 @@ public final class PointOfSaleView {
     private TextField cartVatField;               // Read-only VAT removed.
     private TextField cartDiscountField;          // Read-only discount amount.
     private TextField cartTenderField;            // Editable cash tendered.
+    private final List<Button> quickCash = new java.util.ArrayList<>(); // One-tap tender amounts.
     private Label cartTenderError;                // Tender message.
     private Label cartLineError;                  // Quantity / stock message.
     private Button cartCheckoutButton;            // "Complete sale".
@@ -338,7 +339,25 @@ public final class PointOfSaleView {
         addPaymentRow(totals, 4, "Discount", discount, false);
         addPaymentRow(totals, 5, "Total", total, true);
         addPaymentRow(totals, 6, "Cash tendered *", tender, true);
-        addPaymentRow(totals, 7, "Change", change, true);
+        HBox quickRow = new HBox(8);
+        quickCash.clear();
+        for (int amount : new int[] {0, 100, 500, 1000}) { // 0 stands for the exact total.
+            Button button = new Button(amount == 0 ? "Exact" : "₱" + amount);
+            button.getStyleClass().add("secondary-button");
+            button.setUserData(amount);
+            button.setMaxWidth(Double.MAX_VALUE);
+            HBox.setHgrow(button, Priority.ALWAYS);
+            button.setOnAction(event -> {
+                BigDecimal value = amount == 0 ? service.quote(type.getValue()).total() : BigDecimal.valueOf(amount);
+                tender.requestFocus(); // Enter then completes the sale.
+                tender.setText(value.setScale(2).toPlainString());
+                tender.end();
+            });
+            quickCash.add(button);
+            quickRow.getChildren().add(button);
+        }
+        totals.add(quickRow, 1, 7);
+        addPaymentRow(totals, 8, "Change", change, true);
         showRow(totals, vatExempt, false); // Discount rows appear only when they apply.
         showRow(totals, discount, false);
         type.valueProperty().addListener((obs, old, value) -> {
@@ -483,9 +502,15 @@ public final class PointOfSaleView {
         showRow((GridPane) cartVatField.getParent(), cartVatField, quote.vatExempt().signum() > 0);
         cartDiscountField.setText(peso(quote.discount()));
         cartTotalField.setText(peso(quote.total()));
+        for (Button button : quickCash) { // Off for an empty cart or a note that is too small.
+            int amount = (int) button.getUserData();
+            button.setDisable(!hasCart || amount != 0 && BigDecimal.valueOf(amount).compareTo(quote.total()) < 0);
+        }
         cartChangeField.setText(peso(tenderValid ? service.change(type, tender) : BigDecimal.ZERO));
         showFieldError(cartTenderField, cartTenderError, !detailsValid && hasCart
-                ? "Enter the cardholder name, ID number and 20% quantity."
+                ? cartHolderName.getText().isBlank() || cartIdNumber.getText().isBlank()
+                        ? "Enter the cardholder name and ID number."
+                        : "Set 20% qty to at least 1 on one item."
                 : tenderValid || !hasCart || cartTenderField.getText().isBlank() ? "" : "Cash tendered must be at least the total."); // No scolding before the cashier types.
         boolean ready = hasCart && detailsValid && tenderValid && invalidCartSku == null; // All conditions must hold.
         cartChangeField.getStyleClass().remove("change-due"); // Remove first so it is never added twice.

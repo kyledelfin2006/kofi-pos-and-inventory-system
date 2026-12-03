@@ -21,10 +21,9 @@ At runtime, the app works without internet. It keeps live records in Java collec
 
 ## What you can do
 
-- **Count the cash drawer:** Open a shift with its starting cash, then count it at closing to see whether it is short or over.
 - **See what earns:** Rank best sellers and most profitable products, with gross profit for any date range.
 - **Protect the shop's records:** Give cashiers their own accounts, and back up or restore the database from Settings.
-- **Ring up a sale:** Find products by name or SKU, edit quantities, apply the Senior Citizen or PWD discount, enter cash tendered, and see the change due.
+- **Ring up a sale:** Find products by name or SKU, edit quantities, apply the Senior Citizen or PWD discount, enter cash tendered or tap Exact, ₱100, ₱500 or ₱1000, and see the change due.
 - **Manage the menu:** Add, edit, search, sort, deactivate, or remove products.
 - **Track stock:** Record stock coming in, stock going out, and adjustments; review movement history and low-stock alerts.
 - **Review transactions:** Search and sort sales, open receipt details, or void a sale with a reason and restore its stock.
@@ -67,8 +66,8 @@ A cashier account is also included: `cashier` / `cashier123`.
 
 | Can do | Owner | Cashier |
 |---|---|---|
-| Sell, use the cash drawer, change own password | Yes | Yes |
-| View receipts and closed shifts | All | Own only |
+| Sell, change own password | Yes | Yes |
+| View receipts | All | Own only |
 | Overview, products, stock, voids | Yes | No |
 | Reports, cost figures, store settings, accounts | Yes | No |
 | Backup, restore, reset data | Yes | No |
@@ -79,7 +78,7 @@ The owner adds, removes and sets passwords for accounts in **Settings → Accoun
 
 1. On Point of Sale, set **Discount type** to Senior Citizen (20%) or PWD (20%).
 2. Enter the cardholder name and ID number.
-3. In **20% qty**, enter how many units of each item the cardholder personally consumes.
+3. Every item is discounted by default. If some are for someone else, lower **20% qty** to the units the cardholder personally consumes.
 
 Only those units are discounted. One discount type and one cardholder apply per receipt. There is no custom peso discount.
 
@@ -90,15 +89,9 @@ Only those units are discounted. One discount type and one cardholder apply per 
 
 Amounts are rounded to the centavo per line. Confirm these rules with your accountant before real use. Cardholder names and ID numbers are stored in the database and its backups, and appear on receipts that any signed-in user can open.
 
-## Cash drawer
+## Daily sales summary
 
-1. Open **Cash Drawer** and enter the opening cash.
-2. Sell as usual.
-3. At closing, count the drawer, enter the amount and choose **Close drawer**.
-
-Cashiers count blind: while the shift is open they do not see cash sales, expected cash or the difference. The result appears once the shift is closed and can no longer be changed. The owner sees the figures at any time.
-
-Expected cash is opening cash + completed sales during the shift − refunds. Voiding a sale from before the shift counts as a refund in the open shift; closed shifts never change. The app does not record other cash taken from or added to the drawer, and sales made while the drawer is closed belong to no shift.
+**Reports → Daily sales summary** shows one date: completed receipts, gross sales, discounts, VAT exempt, net sales, voided receipts, and sales per cashier. A voided receipt counts only as a void, on the day it was sold.
 
 ## Profit report
 
@@ -108,7 +101,7 @@ Expected cash is opening cash + completed sales during the shift − refunds. Vo
 
 | Keys | Action |
 |---|---|
-| Ctrl+1 to Ctrl+8 | Switch between Overview, Point of Sale, Products, Stock, Sales & Receipts, Reports, Settings and Cash Drawer (cashiers have only Point of Sale, Sales & Receipts, Settings and Cash Drawer) |
+| Ctrl+1 to Ctrl+7 | Switch between Overview, Point of Sale, Products, Stock, Sales & Receipts, Reports and Settings (cashiers have only Point of Sale, Sales & Receipts and Settings) |
 | Ctrl+F or `/` | Move to the search box on the current screen |
 | Ctrl+Enter | Complete the sale on Point of Sale (when the payment is valid) |
 | Enter | Run the screen's main action, for example Complete sale from the cash field |

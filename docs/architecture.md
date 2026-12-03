@@ -79,13 +79,12 @@ Both actions validate at the service boundary, replace affected immutable `Produ
 
 `SqlitePosRepository` maps products, users, sales, sale lines, stock movements, and settings to SQLite tables. It stores money as decimal text, timestamps as ISO text, and list positions explicitly so loaded snapshots preserve their order. Saving and resetting run in transactions. On first startup only, any existing legacy CSV records are imported; those files are removed after the migration commits.
 
-## Accounts, cash drawer, reports and backups
+## Accounts, reports and backups
 
-- **Roles:** `PosService` keeps the signed-in `User` and rejects owner-only operations itself (`requireOwner`). Views also hide those controls, but the service check is the rule. A cashier gets only their own receipts and closed shifts.
+- **Roles:** `PosService` keeps the signed-in `User` and rejects owner-only operations itself (`requireOwner`). Views also hide those controls, but the service check is the rule. A cashier gets only their own receipts.
 - **Failed saves:** `saveAll` keeps the last stored snapshot. If a write fails, memory returns to it, and a failed checkout also keeps the cart.
-- **Schema version:** `PRAGMA user_version` is 4; version 4 adds the starter cashier account once. `SqlitePosRepository.migrate` adds `users.role`, `sale_lines.unit_cost` and `cash_sessions`, plus the Senior/PWD columns on `sales`, `sale_lines` and `settings`, to older databases. Existing accounts become owners; old sale lines keep an unknown (NULL) cost. A database from a newer version is refused.
+- **Schema version:** `PRAGMA user_version` is 4; version 4 adds the starter cashier account once. `SqlitePosRepository.migrate` adds `users.role`, `sale_lines.unit_cost`, plus the Senior/PWD columns on `sales`, `sale_lines` and `settings`, to older databases. Existing accounts become owners; old sale lines keep an unknown (NULL) cost. A database from a newer version is refused. A `cash_sessions` table left by an earlier version is ignored.
 - **Senior/PWD discount:** `PosService.quote` computes VAT exemption and 20% per line from the qualifying quantity. Each sale line stores its own amounts.
-- **Cash drawer:** at most one `CashSession` is open. Closing freezes its sales and refunds, so later voids cannot rewrite it.
 - **Profit:** `productPerformance` totals completed sale lines per SKU after sharing each discount; `bestSellers` uses insertion sort and `mostProfitable` selection sort.
 - **Backup and restore:** backup uses SQLite `VACUUM INTO`. Restore checks and upgrades a staged copy (integrity, version, owner account), saves the current data aside, then replaces the database file.
 

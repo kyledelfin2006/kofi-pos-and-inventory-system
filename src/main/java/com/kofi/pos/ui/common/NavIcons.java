@@ -11,7 +11,6 @@ public final class NavIcons {
     private NavIcons() { } // Utility class.
 
     private static final Map<String, String> PATHS = Map.of(
-            "Cash Drawer", "M3 10h18v10H3z M6 10V5h12v5 M10 15h4",
             "Overview", "M3 3h8v8H3z M13 3h8v8h-8z M3 13h8v8H3z M13 13h8v8h-8z",
             "Point of Sale", "M3 4h2.2l2.3 10h10l2-7.5H6 M9.5 19.5h.01 M16.5 19.5h.01",
             "Products", "M12 3l8 4.5v9L12 21l-8-4.5v-9z M4 7.5l8 4.5 8-4.5 M12 12v9",

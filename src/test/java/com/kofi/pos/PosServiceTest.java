@@ -3,7 +3,7 @@ package com.kofi.pos;
 import com.kofi.pos.data.PosRepository;
 import com.kofi.pos.data.SqlitePosRepository;
 import com.kofi.pos.data.StoreData;
-import com.kofi.pos.model.CashSession;
+import com.kofi.pos.model.DailySummary;
 import com.kofi.pos.model.DiscountType;
 import com.kofi.pos.model.Quote;
 import com.kofi.pos.model.SaleLine;
@@ -54,7 +54,7 @@ class PosServiceTest {
         service.addToCart("COF-SPL-H08");   // sells 90, costs 45
         service.addToCart("FOD-FRF");       // sells 80, costs 30
         service.addToCart("FOD-FRF");
-        service.setQualifyingQuantity("COF-SPL-H08", 1); // 18 off the coffee only.
+        service.setQualifyingQuantity("FOD-FRF", 0); // 18 off the coffee only.
         sell(DiscountType.SENIOR, "500");
         service.saveProduct("FOD-FRF", "FOD-FRF", "French Fries", "Food", "", 0, "order", money("70"), money("80"), 10);
 
@@ -68,31 +68,6 @@ class PosServiceTest {
     }
 
     @Test
-    void closedShiftStaysFrozenAndLaterVoidIsRefundedFromTheNextOne() throws IOException {
-        service.openDrawer(money("500"));
-        service.addToCart("FOD-FRF");
-        Sale sale = sell(DiscountType.NONE, "100");
-        CashSession first = service.closeDrawer(money("570"));
-        assertEquals(money("580.00"), first.expectedCash());
-        assertEquals(money("-10.00"), first.difference());
-
-        service.openDrawer(money("200"));
-        service.voidSale(sale.receiptNo(), "Wrong order");
-        CashSession second = service.closeDrawer(money("120"));
-        assertEquals(money("120.00"), second.expectedCash());
-        assertEquals(money("580.00"), service.cashSessions().get(1).expectedCash());
-    }
-
-    @Test
-    void voidWithinTheSameShiftIsNotRefundedTwice() throws IOException {
-        service.openDrawer(money("100"));
-        service.addToCart("FOD-FRF");
-        Sale sale = sell(DiscountType.NONE, "80");
-        service.voidSale(sale.receiptNo(), "Mistake");
-        assertEquals(money("100.00"), service.closeDrawer(money("100")).expectedCash());
-    }
-
-    @Test
     void cashierCannotDoOwnerActions() throws IOException {
         service.addUser("ana", "secret1", Role.CASHIER);
         service.signOut();
@@ -102,7 +77,6 @@ class PosServiceTest {
         assertThrows(IllegalArgumentException.class, () -> service.resetToDefaults());
         assertThrows(IllegalArgumentException.class, () -> service.addUser("bo", "secret1", Role.OWNER));
         assertThrows(IllegalArgumentException.class, () -> service.backup(folder.resolve("x.db")));
-        service.openDrawer(money("0"));
         service.changeOwnPassword("secret1", "secret2");
         service.signOut();
         assertFalse(service.authenticate("ana", "secret1"));
@@ -160,7 +134,6 @@ class PosServiceTest {
              Statement statement = connection.createStatement()) {
             statement.executeUpdate("ALTER TABLE users DROP COLUMN role");
             statement.executeUpdate("ALTER TABLE sale_lines DROP COLUMN unit_cost");
-            statement.executeUpdate("DROP TABLE cash_sessions");
             for (String column : List.of("discount_type", "holder_name", "id_number", "vat_exempt")) {
                 statement.executeUpdate("ALTER TABLE sales DROP COLUMN " + column);
             }
@@ -204,8 +177,19 @@ class PosServiceTest {
     }
 
     @Test
+    void everyUnitQualifiesUntilTheCashierLowersIt() throws IOException {
+        service.addToCart("FOD-FRF");
+        service.addToCart("FOD-FRF");
+        assertEquals(2, service.cart().get(0).qualifying());
+        service.setQualifyingQuantity("FOD-FRF", 1);
+        service.addToCart("FOD-FRF"); // A lowered number is kept.
+        assertEquals(1, service.cart().get(0).qualifying());
+    }
+
+    @Test
     void discountNeedsCardholderDetailsAndAQualifyingUnit() throws IOException {
         service.addToCart("FOD-FRF");
+        service.setQualifyingQuantity("FOD-FRF", 0);
         assertThrows(IllegalArgumentException.class, () -> sell(DiscountType.PWD, "100")); // nothing qualifies
         assertThrows(IllegalArgumentException.class, () -> service.setQualifyingQuantity("FOD-FRF", 2));
         service.setQualifyingQuantity("FOD-FRF", 1);
@@ -220,27 +204,37 @@ class PosServiceTest {
 
     @Test
     void seededCashierHasLeastPrivilege() throws IOException {
-        service.openDrawer(money("0"));
         service.addToCart("FOD-FRF");
         sell(DiscountType.NONE, "80");
-        service.closeDrawer(money("80"));
         service.signOut();
 
         assertTrue(service.authenticate("cashier", "cashier123"));
         assertFalse(service.isOwner());
         assertTrue(service.sortSalesByDate().isEmpty());   // Not the owner's receipts.
         assertTrue(service.sortSalesByTotal().isEmpty());
-        assertTrue(service.cashSessions().isEmpty());      // Nor the owner's shifts.
         assertThrows(IllegalArgumentException.class, () -> service.moveStock("FOD-FRF", "Stock In", 1, "", ""));
         assertThrows(IllegalArgumentException.class, () -> service.users());
 
-        service.openDrawer(money("0"));
-        assertThrows(IllegalArgumentException.class, () -> service.openSessionSales()); // Blind count.
         service.addToCart("FOD-FRF");
         service.checkout("cashier", DiscountType.NONE, "", "", money("80"));
-        service.closeDrawer(money("80"));
         assertEquals(1, service.sortSalesByDate().size());
-        assertEquals(1, service.cashSessions().size());
+    }
+
+    @Test
+    void dailySummaryKeepsVoidsOutOfSalesAndSplitsByCashier() throws IOException {
+        service.addToCart("FOD-FRF");
+        sell(DiscountType.SENIOR, "100"); // 80 less 16.
+        service.addToCart("FOD-FRF");
+        Sale voided = sell(DiscountType.NONE, "80");
+        service.voidSale(voided.receiptNo(), "Mistake");
+        service.addToCart("FOD-FRF");
+        service.checkout("cashier", DiscountType.NONE, "", "", money("80"));
+
+        DailySummary day = service.dailySummary(LocalDate.now(clock));
+        assertEquals(new DailySummary(2, money("160.00"), money("16.00"), money("0.00"), money("144.00"), 1, money("80.00"),
+                List.of(new DailySummary.CashierTotal("admin", 1, money("64.00")),
+                        new DailySummary.CashierTotal("cashier", 1, money("80.00")))), day);
+        assertEquals(0, service.dailySummary(LocalDate.now(clock).minusDays(1)).receipts());
     }
 
     private Sale sell(DiscountType type, String tender) throws IOException {

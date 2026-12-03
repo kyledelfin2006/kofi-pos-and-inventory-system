@@ -89,7 +89,6 @@ Keep screens in Java code unless a view is substantially clearer in FXML. Persis
 - [x] Backup and restore from Settings.
 - [x] Owner and cashier roles, password change and account management.
 - [x] Best sellers and gross profit report.
-- [x] Cash drawer open/close with short or over result.
 - [x] JUnit tests for the above (`mvn test`).
 - [ ] Click through the new screens and the backup file dialogs by hand.
 
@@ -97,7 +96,7 @@ Not started: order queue, receipt export or printing, held orders.
 
 - [x] Senior Citizen and PWD 20% discount with optional VAT exemption (schema 3).
 
-- [x] Starter cashier account limited to selling, own receipts, the cash drawer and own password.
+- [x] Starter cashier account limited to selling, own receipts and own password.
 
 ## Completion checklist
 

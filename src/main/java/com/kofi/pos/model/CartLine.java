@@ -6,5 +6,5 @@ public record CartLine(
         int quantity,    // How many units of it are in the cart.
         int qualifying) { // Units the Senior/PWD cardholder consumes (0 to quantity).
 
-    public CartLine(Product product, int quantity) { this(product, quantity, 0); }
+    public CartLine(Product product, int quantity) { this(product, quantity, quantity); } // All units qualify until the cashier lowers it.
 }
