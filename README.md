@@ -21,6 +21,9 @@ At runtime, the app works without internet. It keeps live records in Java collec
 
 ## What you can do
 
+- **Count the cash drawer:** Open a shift with its starting cash, then count it at closing to see whether it is short or over.
+- **See what earns:** Rank best sellers and most profitable products, with gross profit for any date range.
+- **Protect the shop's records:** Give cashiers their own accounts, and back up or restore the database from Settings.
 - **Ring up a sale:** Find products by name or SKU, edit quantities, apply a discount, enter cash tendered, and see the change due.
 - **Manage the menu:** Add, edit, search, sort, deactivate, or remove products.
 - **Track stock:** Record stock coming in, stock going out, and adjustments; review movement history and low-stock alerts.
@@ -56,11 +59,36 @@ To open the project in an IDE, import it as a Maven project and run `com.kofi.po
 - **Username:** `admin`
 - **Password:** `admin123`
 
+This is an owner account. Change its password under **Settings → My password** before real use; the sign-in screen stops showing the demo login once you do.
+
+## Accounts and roles
+
+| Can do | Owner | Cashier |
+|---|---|---|
+| Sell, record stock movements, view receipts, use the cash drawer, change own password | Yes | Yes |
+| Manage products, void sales, restore default stock | Yes | No |
+| Reports, cost figures, store settings, accounts | Yes | No |
+| Backup, restore, reset data | Yes | No |
+
+The owner adds, removes and sets passwords for accounts in **Settings → Accounts**. Passwords need 6 to 128 characters. There is no recovery for a forgotten password if no other owner account exists, so keep a second owner account or note the password somewhere safe.
+
+## Cash drawer
+
+1. Open **Cash Drawer** and enter the opening cash.
+2. Sell as usual.
+3. At closing, count the drawer, enter the amount and choose **Close drawer**.
+
+Expected cash is opening cash + completed sales during the shift − refunds. Voiding a sale from before the shift counts as a refund in the open shift; closed shifts never change. The app does not record other cash taken from or added to the drawer, and sales made while the drawer is closed belong to no shift.
+
+## Profit report
+
+**Reports → Product performance** ranks products by units sold or gross profit. Each receipt discount is shared across its lines, and profit uses the cost price at the time of sale. Sales recorded before this feature have no stored cost and are shown as unknown rather than counted.
+
 ## Keyboard shortcuts
 
 | Keys | Action |
 |---|---|
-| Ctrl+1 to Ctrl+7 | Switch between Overview, Point of Sale, Products, Stock, Sales & Receipts, Reports and Settings |
+| Ctrl+1 to Ctrl+8 | Switch between Overview, Point of Sale, Products, Stock, Sales & Receipts, Reports, Settings and Cash Drawer (cashiers have no Products or Reports) |
 | Ctrl+F or `/` | Move to the search box on the current screen |
 | Ctrl+Enter | Complete the sale on Point of Sale (when the payment is valid) |
 | Enter | Run the screen's main action, for example Complete sale from the cash field |
@@ -73,9 +101,18 @@ Shortcuts also appear in the sidebar and in button tooltips.
 - On first launch, Kofi creates `data/kofi-pos.db` and loads its starter records from `src/main/resources/seed/seed.sql`.
 - If legacy CSV records are present in `data/`, Kofi imports the records into their matching database tables in one transaction, then removes the migrated files.
 - Changes are saved locally and remain after the app closes.
-- Back up `data/kofi-pos.db` to keep a copy of the shop's records.
+- Choose **Settings → Back up now** to save a copy of the records, and **Restore from backup** to load one. Restoring first saves the replaced data to `data/kofi-pos-before-restore.db`, then signs you out. Backups contain password hashes, so store them safely.
+- Databases from earlier versions are upgraded automatically on first launch.
 - Choose **Settings → Reset data to default** to restore the starter data.
 - The sample menu includes 20 products: four coffee drinks in four sizes each, plus four food items. Starter prices, costs, and stock counts are placeholders; replace them with your shop's values.
+
+## Tests
+
+```shell
+mvn test
+```
+
+The tests run against temporary databases and never touch `data/`.
 
 ## Built for CC 104
 

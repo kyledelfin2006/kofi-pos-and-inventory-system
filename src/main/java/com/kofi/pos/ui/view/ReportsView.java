@@ -1,5 +1,9 @@
 package com.kofi.pos.ui.view; // One class per screen.
 
+import com.kofi.pos.model.ProductPerformance;
+import java.math.BigDecimal;
+import java.util.function.Function;
+import javafx.scene.control.ComboBox;
 import com.kofi.pos.model.Sale;                      // Row type.
 import com.kofi.pos.service.PosService;              // Business operations.
 import javafx.beans.property.ReadOnlyStringWrapper;   // Text cell value.
@@ -27,6 +31,15 @@ public final class ReportsView {
 
     public ReportsView(PosService service) {
         this.service = service;
+    }
+
+    private static TableColumn<ProductPerformance, String> performanceColumn(String title,
+            Function<ProductPerformance, String> value, boolean number) {
+        TableColumn<ProductPerformance, String> column = new TableColumn<>(title);
+        column.setCellValueFactory(c -> new ReadOnlyStringWrapper(value.apply(c.getValue())));
+        column.setSortable(false); // The hand-written sorts decide the order.
+        if (number) com.kofi.pos.ui.common.UiSupport.numeric(column);
+        return column;
     }
 
     /** Creates the screen's visual tree. */
@@ -58,6 +71,25 @@ public final class ReportsView {
         totals.addRow(1, new Label("Completed receipts"), count);
         totals.addRow(2, new Label("Current inventory at cost"), stockValue);
 
+        TextField profit = readOnlyField();
+        totals.addRow(3, new Label("Gross profit"), profit);
+        Label uncosted = new Label();
+        uncosted.setWrapText(true);
+        uncosted.getStyleClass().add("muted-small");
+
+        ComboBox<String> order = new ComboBox<>(FXCollections.observableArrayList("Best sellers · insertion sort", "Most profitable · selection sort"));
+        order.getSelectionModel().selectFirst();
+        TableView<ProductPerformance> products = new TableView<>();
+        products.getColumns().addAll(List.of(
+                performanceColumn("Product", p -> p.productName(), false),
+                performanceColumn("Units sold", p -> Integer.toString(p.quantity()), true),
+                performanceColumn("Net sales", p -> peso(p.netSales()), true),
+                performanceColumn("Cost", p -> p.uncostedQuantity() == p.quantity() ? "Unknown" : peso(p.cost()), true),
+                performanceColumn("Gross profit", p -> p.uncostedQuantity() == p.quantity() ? "Unknown" : peso(p.profit()), true)));
+        products.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_FLEX_LAST_COLUMN);
+        products.setPrefHeight(360);
+        products.setPlaceholder(new Label("No products sold in this date range."));
+
         TableView<Sale> table = new TableView<>();
         TableColumn<Sale, String> receipt = new TableColumn<>("Receipt no.");
         receipt.setCellValueFactory(c -> new ReadOnlyStringWrapper(c.getValue().receiptNo()));
@@ -84,6 +116,17 @@ public final class ReportsView {
                 salesAmount.setText(peso(service.salesTotal(first, last)));
                 count.setText(Integer.toString(service.salesCount(first, last)));
                 stockValue.setText(peso(service.inventoryCostValue()));      // Recursive total.
+                List<ProductPerformance> performance = order.getSelectionModel().getSelectedIndex() == 0
+                        ? service.bestSellers(first, last) : service.mostProfitable(first, last);
+                products.setItems(FXCollections.observableArrayList(performance));
+                BigDecimal totalProfit = BigDecimal.ZERO;
+                int unknown = 0;
+                for (ProductPerformance item : performance) {
+                    totalProfit = totalProfit.add(item.profit());
+                    unknown += item.uncostedQuantity();
+                }
+                profit.setText(peso(totalProfit));
+                uncosted.setText(unknown == 0 ? "" : unknown + " unit(s) sold before costs were recorded are left out of gross profit.");
                 error.setText("");
                 setInvalid(from, false);
                 setInvalid(to, false);
@@ -93,6 +136,7 @@ public final class ReportsView {
         };
         apply.setOnAction(event -> run.run());
         apply.setDefaultButton(true);
+        order.valueProperty().addListener((obs, old, value) -> run.run());
 
         Runnable validateDates = () -> { // Live validation while typing; disables the button when invalid.
             try {
@@ -125,8 +169,8 @@ public final class ReportsView {
                 run.run();
             }
         });
-        VBox summary = panel("Report summary", salesTitle, totals, error);
-        root.getChildren().addAll(filters, summary, table);
+        VBox summary = panel("Report summary", salesTitle, totals, uncosted, error);
+        root.getChildren().addAll(filters, summary, panel("Product performance", order, products), panel("Receipts", table));
         validateDates.run(); // Initial validation.
         run.run();           // Initial report for today.
         return root;

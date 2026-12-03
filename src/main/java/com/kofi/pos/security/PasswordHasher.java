@@ -4,6 +4,7 @@ import javax.crypto.SecretKeyFactory;          // Factory for the PBKDF2 key-der
 import javax.crypto.spec.PBEKeySpec;           // Holds password + salt + iterations for PBKDF2.
 import java.security.GeneralSecurityException; // Thrown when the algorithm is unavailable.
 import java.security.MessageDigest;            // Provides a constant-time byte comparison.
+import java.security.SecureRandom;             // Unpredictable salts.
 import java.util.Arrays;                       // Used to wipe the password array from memory.
 import java.util.Base64;                       // The salt is stored as Base64 text.
 import java.util.regex.Pattern;                // Used to validate hexadecimal text.
@@ -15,6 +16,26 @@ public final class PasswordHasher {
     private static final int KEY_BITS = 256;       // Length of the derived hash in bits.
 
     private PasswordHasher() { } // Utility class.
+
+    /** A new random 24-byte salt as Base64 text. */
+    public static String newSalt() {
+        byte[] salt = new byte[24];
+        new SecureRandom().nextBytes(salt);
+        return Base64.getEncoder().encodeToString(salt);
+    }
+
+    /** Hashes a password with the given salt, returning hex text for storage. */
+    public static String hash(String password, String saltBase64) {
+        try {
+            StringBuilder hex = new StringBuilder();
+            for (byte b : derive(password.toCharArray(), Base64.getDecoder().decode(saltBase64))) {
+                hex.append(String.format("%02x", b & 0xff));
+            }
+            return hex.toString();
+        } catch (GeneralSecurityException e) {
+            throw new IllegalStateException("Password hashing is unavailable.", e);
+        }
+    }
 
     /** Returns true when {@code password} + {@code saltBase64} hashes to {@code hashHex}. */
     public static boolean verify(String password, String saltBase64, String hashHex) {
