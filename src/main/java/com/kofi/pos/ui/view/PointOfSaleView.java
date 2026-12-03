@@ -6,11 +6,13 @@ import com.kofi.pos.model.Sale;                      // Completed sale.
 import com.kofi.pos.service.PosService;              // Business operations.
 import com.kofi.pos.ui.common.ProductTables;         // Icon cell for the cart.
 import com.kofi.pos.ui.common.ProductTiles;          // Product picture grid.
+import com.kofi.pos.ui.common.Toast;                 // Cart notification cards.
 import javafx.animation.PauseTransition;              // Timer used to debounce typing.
 import javafx.beans.property.ReadOnlyIntegerWrapper;  // Number cell value.
 import javafx.beans.property.ReadOnlyStringWrapper;   // Text cell value.
 import javafx.collections.FXCollections;              // Observable lists.
 import javafx.geometry.Insets;                        // Padding.
+import javafx.geometry.Pos;                           // Alignment.
 import javafx.scene.Node;                             // Base visual type.
 import javafx.scene.control.Button;                   // Button.
 import javafx.scene.control.Label;                    // Text.
@@ -26,6 +28,7 @@ import javafx.scene.layout.ColumnConstraints;         // Grid column sizing.
 import javafx.scene.layout.GridPane;                  // Grid layout.
 import javafx.scene.layout.HBox;                      // Horizontal layout.
 import javafx.scene.layout.Priority;                  // Grow priority.
+import javafx.scene.layout.Region;                    // Preferred-size constant.
 import javafx.scene.layout.VBox;                      // Vertical layout.
 import javafx.util.Duration;                          // Time span.
 import java.io.IOException;                           // Storage failure.
@@ -39,7 +42,8 @@ import static com.kofi.pos.ui.common.UiSupport.*;    // Shared helpers.
 public final class PointOfSaleView {
     private final PosService service;          // Business operations (cart lives inside it).
     private final String cashier;              // Signed-in user recorded on each sale.
-    private final Consumer<String> notice;     // Top-bar message callback.
+    private final Consumer<String> notice;     // General confirmation message.
+    private final Toast toast;                 // Cart add / remove / clear messages.
     private final Consumer<Sale> showReceipt;  // Opens the receipt dialog.
     // Controls that must be updated from several places (kept as fields):
     private TableView<CartLine> currentCartTable; // The cart table.
@@ -54,10 +58,11 @@ public final class PointOfSaleView {
     private Button cartCheckoutButton;            // "Complete sale".
     private String invalidCartSku;                // SKU of a cart line that currently has a problem, else null.
 
-    public PointOfSaleView(PosService service, String cashier, Consumer<String> notice, Consumer<Sale> showReceipt) {
+    public PointOfSaleView(PosService service, String cashier, Consumer<String> notice, Toast toast, Consumer<Sale> showReceipt) {
         this.service = service;
         this.cashier = cashier;
         this.notice = notice;
+        this.toast = toast;
         this.showReceipt = showReceipt;
     }
 
@@ -109,7 +114,7 @@ public final class PointOfSaleView {
                 searchError.setText("");
                 updateCartTable();
                 updateCartTotals();
-                notice.accept(product.displayName() + " added to cart");
+                toast.added(product.displayName());
             } catch (IllegalArgumentException e) {
                 searchError.setText(e.getMessage());
             }
@@ -214,6 +219,7 @@ public final class PointOfSaleView {
                     if (line != null) {
                         service.removeFromCart(line.product().sku()); // Unlink the line from the LinkedList.
                         if (line.product().sku().equalsIgnoreCase(invalidCartSku)) invalidCartSku = null;
+                        toast.removed(line.product().displayName());
                     }
                     if (invalidCartSku == null) lineError.setText("");
                     if (service.cart().isEmpty()) resetPaymentFields();
@@ -263,33 +269,26 @@ public final class PointOfSaleView {
         GridPane totals = new GridPane();
         totals.setHgap(12);
         totals.setVgap(9);
-        totals.addRow(0, new Label("Subtotal"), subtotal);
-        totals.addRow(1, new Label("Discount"), discount);
-        totals.addRow(2, new Label("Total"), total);
-        totals.addRow(3, new Label("Cash tendered *"), tender);
-        totals.addRow(4, new Label("Change"), change);
+        addPaymentRow(totals, 0, "Subtotal", subtotal, false);
+        addPaymentRow(totals, 1, "Discount", discount, false);
+        addPaymentRow(totals, 2, "Total", total, true);
+        addPaymentRow(totals, 3, "Cash tendered *", tender, true);
+        addPaymentRow(totals, 4, "Change", change, true);
         ColumnConstraints labelColumn = new ColumnConstraints();
-        labelColumn.setMinWidth(118);
+        labelColumn.setMinWidth(160);
         ColumnConstraints valueColumn = new ColumnConstraints();
         valueColumn.setHgrow(Priority.ALWAYS);
         totals.getColumnConstraints().addAll(labelColumn, valueColumn);
 
         Button checkout = new Button("Complete sale");
         cartCheckoutButton = checkout;
-        checkout.getStyleClass().add("primary-button");
+        checkout.getStyleClass().addAll("primary-button", "checkout-button");
         checkout.setMaxWidth(Double.MAX_VALUE);
         checkout.setDefaultButton(true);
         checkout.setTooltip(new javafx.scene.control.Tooltip("Complete sale (Ctrl+Enter)"));
         Button cancel = new Button("Clear cart");
         cancel.getStyleClass().add("quiet-button");
-        cancel.setOnAction(event -> {
-            service.clearCart();
-            invalidCartSku = null;
-            lineError.setText("");
-            resetPaymentFields();
-            updateCartTable();
-            updateCartTotals();
-        });
+        cancel.setOnAction(event -> clearSale());
         checkout.setOnAction(event -> {
             try {
                 BigDecimal discountAmount = discount.getText().isBlank() ? BigDecimal.ZERO : parsedMoney(discount.getText());
@@ -314,8 +313,12 @@ public final class PointOfSaleView {
             message.managedProperty().bind(message.textProperty().isNotEmpty());
             message.visibleProperty().bind(message.textProperty().isNotEmpty());
         }
-        VBox cartPanel = new VBox(12, cartTitle, lineError, cartTable, totals, discountError, tenderError, checkout, cancel);
-        cartPanel.getStyleClass().add("surface-panel");
+        cancel.setMinWidth(Region.USE_PREF_SIZE); // "Clear cart" is never cut off.
+        HBox actions = new HBox(8, cancel, checkout);  // One row saves height; the sale button takes the rest.
+        actions.setAlignment(Pos.CENTER_LEFT);
+        HBox.setHgrow(checkout, Priority.ALWAYS);
+        VBox cartPanel = new VBox(8, cartTitle, lineError, cartTable, totals, discountError, tenderError, actions);
+        cartPanel.getStyleClass().addAll("surface-panel", "payment-panel");
         cartPanel.setPadding(new Insets(20));
         HBox body = new HBox(20, catalog, cartPanel);
         cartPanel.setMinWidth(460);
@@ -326,6 +329,16 @@ public final class PointOfSaleView {
         root.getChildren().add(body);
         updateCartTotals(); // Initial calculation.
         return root;
+    }
+
+    /** One payment row: label plus right-aligned amount; key rows (total, cash, change) are larger. */
+    private static void addPaymentRow(GridPane grid, int row, String text, TextField field, boolean key) {
+        Label label = new Label(text);
+        label.getStyleClass().add(key ? "payment-key-label" : "payment-label");
+        label.setLabelFor(field); // Screen readers announce the label with the field.
+        field.getStyleClass().add(key ? "payment-key-field" : "payment-field");
+        if (key) field.setAlignment(Pos.CENTER_RIGHT);
+        grid.addRow(row, label, field);
     }
 
     /** Re-reads the cart from the service into the table. */
@@ -381,7 +394,10 @@ public final class PointOfSaleView {
         cartChangeField.setText(peso(discountValid && tenderValid ? service.change(discount, tender) : BigDecimal.ZERO));
         showFieldError(cartDiscountField, cartDiscountError, discountValid ? "" : "Discount cannot exceed subtotal.");
         showFieldError(cartTenderField, cartTenderError, tenderValid || !hasCart || cartTenderField.getText().isBlank() ? "" : "Cash tendered must be at least the total."); // No scolding before the cashier types.
-        cartCheckoutButton.setDisable(!hasCart || !discountValid || !tenderValid || invalidCartSku != null); // All conditions must hold.
+        boolean ready = hasCart && discountValid && tenderValid && invalidCartSku == null; // All conditions must hold.
+        cartChangeField.getStyleClass().remove("change-due"); // Remove first so it is never added twice.
+        if (ready) cartChangeField.getStyleClass().add("change-due");
+        cartCheckoutButton.setDisable(!ready);
     }
 
     /** Ctrl+Enter: completes the sale when every payment rule is met (same as pressing the button). */
@@ -392,13 +408,18 @@ public final class PointOfSaleView {
     /** Escape key: clears the search box if focused there, otherwise abandons the whole cart. */
     public void handleEscape(Node focus) {
         if (focus instanceof TextField field && field.getPromptText().contains("name or SKU")) field.clear();
-        else {
-            service.clearCart();
-            invalidCartSku = null;
-            if (cartLineError != null) cartLineError.setText("");
-            resetPaymentFields();
-            updateCartTable();
-            updateCartTotals();
-        }
+        else clearSale();
+    }
+
+    /** Empties the cart and payment boxes; says so only if there was something to remove. */
+    private void clearSale() {
+        int items = service.cart().stream().mapToInt(CartLine::quantity).sum();
+        service.clearCart();
+        invalidCartSku = null;
+        if (cartLineError != null) cartLineError.setText("");
+        resetPaymentFields();
+        updateCartTable();
+        updateCartTotals();
+        if (items > 0) toast.cleared(items);
     }
 }

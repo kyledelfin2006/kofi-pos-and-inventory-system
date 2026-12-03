@@ -18,6 +18,7 @@ public final class NavIcons {
             "Sales & Receipts", "M6 3h12v18l-3-2-3 2-3-2-3 2z M9 8h6 M9 12h6",
             "Reports", "M4 20V10 M10 20V4 M16 20v-7 M3 20h18",
             "Settings", "M4 7h10 M18 7h2 M4 17h2 M10 17h10 M16 4v6 M8 14v6",
+            "Sign out", "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M4 21c0-4 3.6-6 8-6s8 2 8 6",
             "Exit", "M10 4H5v16h5 M15 8l4 4-4 4 M19 12H9");
 
     /** Returns the icon for a sidebar entry, about 17px square, or an empty group for an unknown name. */
