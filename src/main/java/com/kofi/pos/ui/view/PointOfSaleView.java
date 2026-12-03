@@ -1,5 +1,7 @@
 package com.kofi.pos.ui.view; // One class per screen.
 
+import com.kofi.pos.model.DiscountType;
+import com.kofi.pos.model.Quote;
 import com.kofi.pos.model.CartLine;                  // Cart line model.
 import com.kofi.pos.model.Product;                   // Product model.
 import com.kofi.pos.model.Sale;                      // Completed sale.
@@ -14,7 +16,8 @@ import javafx.collections.FXCollections;              // Observable lists.
 import javafx.geometry.Insets;                        // Padding.
 import javafx.geometry.Pos;                           // Alignment.
 import javafx.scene.Node;                             // Base visual type.
-import javafx.scene.control.Button;                   // Button.
+import javafx.scene.control.Button;
+import javafx.scene.control.ComboBox;                   // Button.
 import javafx.scene.control.Label;                    // Text.
 import javafx.scene.control.ScrollPane;               // Scrolling tile area.
 import javafx.scene.control.TableCell;                // Custom table cell.
@@ -50,9 +53,12 @@ public final class PointOfSaleView {
     private TextField cartSubtotalField;          // Read-only subtotal.
     private TextField cartTotalField;             // Read-only total.
     private TextField cartChangeField;            // Read-only change.
-    private TextField cartDiscountField;          // Editable discount.
+    private ComboBox<DiscountType> cartDiscountType; // None, Senior Citizen or PWD.
+    private TextField cartHolderName;             // Cardholder, when discounted.
+    private TextField cartIdNumber;               // Cardholder's ID number.
+    private TextField cartVatField;               // Read-only VAT removed.
+    private TextField cartDiscountField;          // Read-only discount amount.
     private TextField cartTenderField;            // Editable cash tendered.
-    private Label cartDiscountError;              // Discount message.
     private Label cartTenderError;                // Tender message.
     private Label cartLineError;                  // Quantity / stock message.
     private Button cartCheckoutButton;            // "Complete sale".
@@ -211,8 +217,10 @@ public final class PointOfSaleView {
         lineTotal.setCellValueFactory(c -> new ReadOnlyStringWrapper(peso(c.getValue().product().sellingPrice().multiply(BigDecimal.valueOf(c.getValue().quantity())))));
         TableColumn<CartLine, Void> remove = new TableColumn<>("");
         remove.setCellFactory(column -> new TableCell<>() { // Each row gets a Remove button.
-            private final Button button = new Button("Remove");
+            private final Button button = new Button("✕");
             {
+                button.setTooltip(new javafx.scene.control.Tooltip("Remove"));
+                button.setAccessibleText("Remove");
                 button.getStyleClass().add("text-button-danger");
                 button.setOnAction(event -> {
                     CartLine line = getTableRow().getItem();
@@ -232,11 +240,49 @@ public final class PointOfSaleView {
                 setGraphic(empty ? null : button);
             }
         });
+        TableColumn<CartLine, Integer> qualifying = new TableColumn<>("20% qty");
+        qualifying.setCellValueFactory(c -> new ReadOnlyIntegerWrapper(c.getValue().qualifying()).asObject());
+        qualifying.setCellFactory(column -> new TableCell<>() { // Units the cardholder consumes.
+            private final TextField editor = new TextField();
+            {
+                editor.setPrefColumnCount(2);
+                editor.setTextFormatter(integerFormatter());
+                editor.setOnAction(event -> { commit(); event.consume(); }); // Enter must not complete the sale.
+                editor.focusedProperty().addListener((obs, was, focused) -> { if (!focused) commit(); });
+            }
+            private void commit() {
+                CartLine line = getTableRow() == null ? null : getTableRow().getItem();
+                if (line == null) return;
+                int value = editor.getText().isBlank() ? 0 : Integer.parseInt(editor.getText());
+                if (value == line.qualifying()) return;
+                try {
+                    service.setQualifyingQuantity(line.product().sku(), value);
+                    if (invalidCartSku == null) lineError.setText("");
+                } catch (IllegalArgumentException e) {
+                    lineError.setText(e.getMessage());
+                    editor.setText(Integer.toString(line.qualifying()));
+                }
+                updateCartTable();
+                updateCartTotals();
+            }
+            @Override protected void updateItem(Integer value, boolean empty) {
+                super.updateItem(value, empty);
+                if (empty || value == null) setGraphic(null);
+                else {
+                    if (!editor.isFocused()) editor.setText(value.toString());
+                    setGraphic(editor);
+                }
+            }
+        });
+        qualifying.setPrefWidth(70);
+        qualifying.setVisible(false); // Shown only while a Senior/PWD discount is chosen.
         com.kofi.pos.ui.common.UiSupport.numeric(lineTotal);
-        item.setPrefWidth(165);        // Wide enough for names like "Caramel Latte · Hot 12 oz".
+        item.setPrefWidth(190);        // Wide enough for names like "Caramel Latte · Hot 12 oz".
         quantity.setPrefWidth(78);
         lineTotal.setPrefWidth(78);
-        cartTable.getColumns().addAll(List.of(item, quantity, lineTotal, remove));
+        remove.setMaxWidth(50);
+        remove.setMinWidth(50);
+        cartTable.getColumns().addAll(List.of(item, quantity, qualifying, lineTotal, remove));
         cartTable.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_FLEX_LAST_COLUMN);
         cartTable.setPlaceholder(new Label("Your cart is empty.\nTap a product to add it."));
         cartTable.setPrefHeight(240);
@@ -251,29 +297,62 @@ public final class PointOfSaleView {
         cartSubtotalField = subtotal;
         cartTotalField = total;
         cartChangeField = change;
-        TextField discount = new TextField("0.00");
-        discount.setTextFormatter(moneyFormatter());
+        ComboBox<DiscountType> type = new ComboBox<>(FXCollections.observableArrayList(DiscountType.values()));
+        type.getSelectionModel().select(DiscountType.NONE);
+        type.setMaxWidth(Double.MAX_VALUE);
+        cartDiscountType = type;
+        TextField holder = new TextField();
+        holder.setPromptText("Cardholder name *");
+        holder.setTextFormatter(limitFormatter(100));
+        cartHolderName = holder;
+        TextField idNumber = new TextField();
+        idNumber.setPromptText("ID number *");
+        idNumber.setTextFormatter(limitFormatter(50));
+        cartIdNumber = idNumber;
+        HBox cardholder = new HBox(8, holder, idNumber);
+        HBox.setHgrow(holder, Priority.ALWAYS);
+        cardholder.managedProperty().bind(cardholder.visibleProperty());
+        cardholder.setVisible(false);
+        TextField vatExempt = readOnlyField();
+        cartVatField = vatExempt;
+        TextField discount = readOnlyField();
         cartDiscountField = discount;
         TextField tender = new TextField();
         tender.setPromptText("0.00");
         tender.setTextFormatter(moneyFormatter());
         cartTenderField = tender;
-        bindPesoBlur(discount);
         bindPesoBlur(tender);
-        Label discountError = new Label();
-        discountError.getStyleClass().add("field-error");
-        cartDiscountError = discountError;
         Label tenderError = new Label();
         tenderError.getStyleClass().add("field-error");
         cartTenderError = tenderError;
         GridPane totals = new GridPane();
         totals.setHgap(12);
-        totals.setVgap(9);
+        totals.setVgap(5);
         addPaymentRow(totals, 0, "Subtotal", subtotal, false);
-        addPaymentRow(totals, 1, "Discount", discount, false);
-        addPaymentRow(totals, 2, "Total", total, true);
-        addPaymentRow(totals, 3, "Cash tendered *", tender, true);
-        addPaymentRow(totals, 4, "Change", change, true);
+        Label typeLabel = new Label("Discount type");
+        typeLabel.getStyleClass().add("payment-label");
+        typeLabel.setLabelFor(type);
+        totals.addRow(1, typeLabel, type);
+        totals.add(cardholder, 0, 2, 2, 1);
+        addPaymentRow(totals, 3, "VAT exempt", vatExempt, false);
+        addPaymentRow(totals, 4, "Discount", discount, false);
+        addPaymentRow(totals, 5, "Total", total, true);
+        addPaymentRow(totals, 6, "Cash tendered *", tender, true);
+        addPaymentRow(totals, 7, "Change", change, true);
+        showRow(totals, vatExempt, false); // Discount rows appear only when they apply.
+        showRow(totals, discount, false);
+        type.valueProperty().addListener((obs, old, value) -> {
+            boolean special = value != DiscountType.NONE;
+            cardholder.setVisible(special);
+            qualifying.setVisible(special);
+            item.setPrefWidth(special ? 150 : 190); // Makes room for the extra column.
+            showRow(totals, discount, special);
+            updateCartTotals();
+        });
+        for (TextField input : List.of(holder, idNumber)) {
+            input.textProperty().addListener((obs, old, value) -> updateCartTotals());
+            input.setOnAction(event -> event.consume()); // Enter here must not complete the sale.
+        }
         ColumnConstraints labelColumn = new ColumnConstraints();
         labelColumn.setMinWidth(160);
         ColumnConstraints valueColumn = new ColumnConstraints();
@@ -291,8 +370,8 @@ public final class PointOfSaleView {
         cancel.setOnAction(event -> clearSale());
         checkout.setOnAction(event -> {
             try {
-                BigDecimal discountAmount = discount.getText().isBlank() ? BigDecimal.ZERO : parsedMoney(discount.getText());
-                Sale sale = service.checkout(cashier, discountAmount, parsedMoney(tender.getText())); // Validates, saves, returns the receipt.
+                Sale sale = service.checkout(cashier, type.getValue(), holder.getText(), idNumber.getText(),
+                        parsedMoney(tender.getText())); // Validates, saves, returns the receipt.
                 notice.accept("Sale saved · " + sale.receiptNo());
                 invalidCartSku = null;
                 lineError.setText("");
@@ -304,12 +383,10 @@ public final class PointOfSaleView {
                 tenderError.setText(e.getMessage());
             }
         });
-        discount.textProperty().addListener((obs, old, value) -> updateCartTotals());
         tender.textProperty().addListener((obs, old, value) -> updateCartTotals());
         tender.setOnAction(event -> { if (!checkout.isDisabled()) checkout.fire(); event.consume(); }); // Enter in tender completes the sale.
-        discountError.setMaxWidth(Double.MAX_VALUE);
         tenderError.setMaxWidth(Double.MAX_VALUE);
-        for (Label message : List.of(lineError, discountError, tenderError)) { // Empty message lines take no space.
+        for (Label message : List.of(lineError, tenderError)) { // Empty message lines take no space.
             message.managedProperty().bind(message.textProperty().isNotEmpty());
             message.visibleProperty().bind(message.textProperty().isNotEmpty());
         }
@@ -317,7 +394,7 @@ public final class PointOfSaleView {
         HBox actions = new HBox(8, cancel, checkout);  // One row saves height; the sale button takes the rest.
         actions.setAlignment(Pos.CENTER_LEFT);
         HBox.setHgrow(checkout, Priority.ALWAYS);
-        VBox cartPanel = new VBox(8, cartTitle, lineError, cartTable, totals, discountError, tenderError, actions);
+        VBox cartPanel = new VBox(8, cartTitle, lineError, cartTable, totals, tenderError, actions);
         cartPanel.getStyleClass().addAll("surface-panel", "payment-panel");
         cartPanel.setPadding(new Insets(20));
         HBox body = new HBox(20, catalog, cartPanel);
@@ -329,6 +406,16 @@ public final class PointOfSaleView {
         root.getChildren().add(body);
         updateCartTotals(); // Initial calculation.
         return root;
+    }
+
+    /** Shows or hides a payment row (its field and label) without leaving a gap. */
+    private static void showRow(GridPane grid, TextField field, boolean show) {
+        for (Node node : grid.getChildren()) {
+            if (node == field || (node instanceof Label label && label.getLabelFor() == field)) {
+                node.setVisible(show);
+                node.setManaged(show);
+            }
+        }
     }
 
     /** One payment row: label plus right-aligned amount; key rows (total, cash, change) are larger. */
@@ -346,10 +433,12 @@ public final class PointOfSaleView {
         if (currentCartTable != null) currentCartTable.setItems(FXCollections.observableArrayList(service.cart()));
     }
 
-    /** Puts the discount and tender boxes back to their starting values. */
+    /** Puts the discount choice, cardholder and tender boxes back to their starting values. */
     private void resetPaymentFields() {
         if (cartDiscountField == null || cartTenderField == null) return;
-        cartDiscountField.setText("0.00");
+        cartDiscountType.getSelectionModel().select(DiscountType.NONE);
+        cartHolderName.clear();
+        cartIdNumber.clear();
         cartTenderField.clear();
     }
 
@@ -382,19 +471,23 @@ public final class PointOfSaleView {
                 }
             }
         }
-        BigDecimal subtotal = service.cartSubtotal();
-        BigDecimal discount = cartDiscountField.getText().isBlank() ? BigDecimal.ZERO : parsedMoney(cartDiscountField.getText());
+        DiscountType type = cartDiscountType.getValue();
+        Quote quote = service.quote(type);
         BigDecimal tender = parsedMoney(cartTenderField.getText());
-        boolean discountValid = discount != null && discount.signum() >= 0 && discount.compareTo(subtotal) <= 0;
-        BigDecimal total = service.total(discount);
         boolean hasCart = !service.cart().isEmpty();
-        boolean tenderValid = tender != null && tender.compareTo(total) >= 0 && hasCart;
-        cartSubtotalField.setText(peso(subtotal));
-        cartTotalField.setText(peso(discountValid ? total : BigDecimal.ZERO));
-        cartChangeField.setText(peso(discountValid && tenderValid ? service.change(discount, tender) : BigDecimal.ZERO));
-        showFieldError(cartDiscountField, cartDiscountError, discountValid ? "" : "Discount cannot exceed subtotal.");
-        showFieldError(cartTenderField, cartTenderError, tenderValid || !hasCart || cartTenderField.getText().isBlank() ? "" : "Cash tendered must be at least the total."); // No scolding before the cashier types.
-        boolean ready = hasCart && discountValid && tenderValid && invalidCartSku == null; // All conditions must hold.
+        boolean tenderValid = tender != null && tender.compareTo(quote.total()) >= 0 && hasCart;
+        boolean detailsValid = type == DiscountType.NONE || (!cartHolderName.getText().isBlank()
+                && !cartIdNumber.getText().isBlank() && service.cart().stream().anyMatch(line -> line.qualifying() > 0));
+        cartSubtotalField.setText(peso(quote.subtotal()));
+        cartVatField.setText(peso(quote.vatExempt()));
+        showRow((GridPane) cartVatField.getParent(), cartVatField, quote.vatExempt().signum() > 0);
+        cartDiscountField.setText(peso(quote.discount()));
+        cartTotalField.setText(peso(quote.total()));
+        cartChangeField.setText(peso(tenderValid ? service.change(type, tender) : BigDecimal.ZERO));
+        showFieldError(cartTenderField, cartTenderError, !detailsValid && hasCart
+                ? "Enter the cardholder name, ID number and 20% quantity."
+                : tenderValid || !hasCart || cartTenderField.getText().isBlank() ? "" : "Cash tendered must be at least the total."); // No scolding before the cashier types.
+        boolean ready = hasCart && detailsValid && tenderValid && invalidCartSku == null; // All conditions must hold.
         cartChangeField.getStyleClass().remove("change-due"); // Remove first so it is never added twice.
         if (ready) cartChangeField.getStyleClass().add("change-due");
         cartCheckoutButton.setDisable(!ready);

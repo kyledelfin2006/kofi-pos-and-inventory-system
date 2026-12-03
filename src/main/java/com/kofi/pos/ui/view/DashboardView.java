@@ -39,7 +39,6 @@ public final class DashboardView {
                 metric("Sales today", peso(service.salesTotal(today, today)), "Completed receipts only"),
                 metric("Transactions", Integer.toString(service.salesCount(today, today)), "Today"),
                 metric("Inventory at cost", peso(service.inventoryCostValue()), "Current on-hand stock")); // Uses recursion.
-        if (!service.isOwner()) metrics.getChildren().remove(2); // Cost figures are for the owner.
         metrics.getStyleClass().add("metric-strip");
         for (Node child : metrics.getChildren()) HBox.setHgrow(child, Priority.ALWAYS); // Tiles share the width equally.
 

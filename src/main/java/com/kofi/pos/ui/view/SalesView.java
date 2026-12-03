@@ -122,10 +122,16 @@ public final class SalesView {
         totals.setHgap(10);
         totals.setVgap(8);
         totals.addRow(0, new Label("Subtotal"), new Label(peso(sale.subtotal())));
-        totals.addRow(1, new Label("Discount"), new Label(peso(sale.discount())));
+        boolean special = sale.discountType() != com.kofi.pos.model.DiscountType.NONE;
+        totals.addRow(1, new Label(special ? sale.discountType().label() : "Discount"), new Label(peso(sale.discount())));
         totals.addRow(2, new Label("Total"), new Label(peso(sale.total())));
         totals.addRow(3, new Label("Cash tendered"), new Label(peso(sale.cashTendered())));
         totals.addRow(4, new Label("Change"), new Label(peso(sale.changeAmount())));
+        if (special) {
+            totals.addRow(5, new Label("VAT exempt"), new Label(peso(sale.vatExempt())));
+            totals.addRow(6, new Label("Cardholder"), new Label(sale.holderName()));
+            totals.addRow(7, new Label("ID number"), new Label(sale.idNumber()));
+        }
         Label voidReason = new Label(sale.voidReason().isBlank() ? "" : "Void reason: " + sale.voidReason());
         voidReason.setWrapText(true);
         TextArea reason = new TextArea(); // Reason the cashier must type to void.

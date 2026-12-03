@@ -29,7 +29,7 @@ This guide follows the main execution paths; every Java file additionally carrie
 2. Search waits 250 ms before refreshing product results, avoiding a table rebuild for each keystroke.
 3. Adding a row calls `addToCart`; changing quantity calls `setCartQuantity`; both are business operations on `PosService`.
 4. `updateCartTotals` recomputes subtotal, total, change, and button validity from the current service cart.
-5. The checkout event passes cashier, discount, and tender to [`PosService.checkout`](../src/main/java/com/kofi/pos/service/PosService.java).
+5. The checkout event passes cashier, discount type, cardholder name, ID number and tender to [`PosService.checkout`](../src/main/java/com/kofi/pos/service/PosService.java).
 6. The service rejects an empty cart, invalid money, a discount above subtotal, or insufficient cash.
 7. It rechecks every cart line against current active status and stock to catch a stale cart.
 8. It creates immutable `SaleLine` records at the current price, then a completed `Sale` with receipt number and change.

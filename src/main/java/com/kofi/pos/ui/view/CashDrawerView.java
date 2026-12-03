@@ -66,19 +66,24 @@ public final class CashDrawerView {
     }
 
     private VBox closePanel(CashSession session) {
-        BigDecimal sales = service.openSessionSales();
+        boolean owner = service.isOwner(); // Cashiers count blind: no sales, expected cash or live difference.
+        BigDecimal sales = owner ? service.openSessionSales() : BigDecimal.ZERO;
         BigDecimal expected = session.openingFloat().add(sales).subtract(session.refunds());
         GridPane figures = new GridPane();
         figures.setHgap(24);
         figures.setVgap(8);
         figures.addRow(0, new Label("Opened"), new Label(session.openedAt().format(DATE_TIME) + " by " + session.openedBy()));
         figures.addRow(1, new Label("Opening cash"), new Label(peso(session.openingFloat())));
-        figures.addRow(2, new Label("Cash sales"), new Label(peso(sales)));
-        figures.addRow(3, new Label("Refunds for earlier sales"), new Label(peso(session.refunds())));
-        figures.addRow(4, new Label("Expected in drawer"), new Label(peso(expected)));
+        if (owner) {
+            figures.addRow(2, new Label("Cash sales"), new Label(peso(sales)));
+            figures.addRow(3, new Label("Refunds for earlier sales"), new Label(peso(session.refunds())));
+            figures.addRow(4, new Label("Expected in drawer"), new Label(peso(expected)));
+        }
 
         TextField counted = moneyInput();
         Label difference = new Label("Difference: enter the counted cash");
+        difference.setVisible(owner);
+        difference.setManaged(owner);
         counted.textProperty().addListener((obs, old, value) -> {
             BigDecimal amount = parsedMoney(value);
             difference.setText(amount == null ? "Difference: enter the counted cash" : describe(amount.subtract(expected)));
@@ -90,7 +95,8 @@ public final class CashDrawerView {
             BigDecimal amount = parsedMoney(counted.getText());
             if (amount == null) { showFieldError(counted, error, "Count the drawer and enter the amount."); return; }
             if (!com.kofi.pos.ui.common.Dialogs.confirm(stage, "Close the cash drawer?",
-                    describe(amount.subtract(expected)) + ". A closed shift cannot be edited.", "Close drawer", false)) return;
+                    (owner ? describe(amount.subtract(expected)) : "Counted " + peso(amount)) + ". A closed shift cannot be edited.",
+                    "Close drawer", false)) return;
             try {
                 CashSession closed = service.closeDrawer(amount);
                 notice.accept("Drawer closed · " + describe(closed.difference()));

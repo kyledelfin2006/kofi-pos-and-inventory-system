@@ -22,7 +22,7 @@ Each requirement below has the same parts: **Where** it lives, the **code** itse
 
 ## 1. Stack — recent activities or transactions
 
-**Where:** [`PosService.java`](src/main/java/com/kofi/pos/service/PosService.java) line 70 — `Stack<Activity> activities`. Pushes at `checkout`, `voidSale`, `moveStock`; rebuilt by `restoreActivities`; read by `recentActivities`.
+**Where:** [`PosService.java`](src/main/java/com/kofi/pos/service/PosService.java) line 74 — `Stack<Activity> activities`. Pushes at `checkout`, `voidSale`, `moveStock`; rebuilt by `restoreActivities`; read by `recentActivities`.
 
 ```java
 private final Stack<Activity> activities = new Stack<>();   // declaration
@@ -53,7 +53,7 @@ public List<Activity> recentActivities() {                  // read newest-first
 
 ## 2. Queue — waiting list / pending requests
 
-**Where:** [`PosService.java`](src/main/java/com/kofi/pos/service/PosService.java) line 71 — `Queue<RestockAlert> restockQueue = new ArrayDeque<>()`; maintained by `refreshRestockQueue`; exposed by `nextRestockAlert` (`peek`), `restockAlerts`, `pendingRestockCount`.
+**Where:** [`PosService.java`](src/main/java/com/kofi/pos/service/PosService.java) line 75 — `Queue<RestockAlert> restockQueue = new ArrayDeque<>()`; maintained by `refreshRestockQueue`; exposed by `nextRestockAlert` (`peek`), `restockAlerts`, `pendingRestockCount`.
 
 ```java
 private final Queue<RestockAlert> restockQueue = new ArrayDeque<>();   // declaration
@@ -122,7 +122,7 @@ public BigDecimal inventoryCostValue() {
 
 ## 4. ArrayList — store and manage records
 
-**Where:** [`PosService.java`](src/main/java/com/kofi/pos/service/PosService.java) lines 64–68.
+**Where:** [`PosService.java`](src/main/java/com/kofi/pos/service/PosService.java) lines 68–72.
 
 ```java
 private final ArrayList<Product> products = new ArrayList<>();
@@ -149,7 +149,7 @@ private final ArrayList<User> users = new ArrayList<>();
 
 ## 5. Linked List — organize and manage a collection of records
 
-**Where:** [`PosService.java`](src/main/java/com/kofi/pos/service/PosService.java) line 69 — `LinkedList<CartLine> cart`; operations in the "cart" section (`addToCart`, `setCartQuantity`, `removeFromCart`, `clearCart`).
+**Where:** [`PosService.java`](src/main/java/com/kofi/pos/service/PosService.java) line 73 — `LinkedList<CartLine> cart`; operations in the "cart" section (`addToCart`, `setCartQuantity`, `removeFromCart`, `clearCart`).
 
 ```java
 private final LinkedList<CartLine> cart = new LinkedList<>();   // declaration
@@ -180,7 +180,7 @@ cart.clear();                                                    // clearCart: e
 
 **Where:**
 - Algorithm: [`SearchAlgorithms.linearSearch`](src/main/java/com/kofi/pos/algorithm/SearchAlgorithms.java) (line 17).
-- Used by: `PosService.sale(receipt)` (find a receipt by number, line 513) and `PosService.searchProducts(query)` (scans every product for a name/SKU match, line 273).
+- Used by: `PosService.sale(receipt)` (find a receipt by number, line 571) and `PosService.searchProducts(query)` (scans every product for a name/SKU match, line 288).
 - Screens that call it: Point of Sale search box, Stock "Find product", Sales & Receipts and Products filters.
 
 ```java
@@ -205,7 +205,7 @@ public static <T> int linearSearch(List<T> items, Predicate<T> matches) {
 
 **Where:**
 - Algorithm: [`SearchAlgorithms.binarySearch`](src/main/java/com/kofi/pos/algorithm/SearchAlgorithms.java) (line 32).
-- Used by: `PosService.binarySearchBySku` (line 293), which backs `findProduct(sku)` and `skuExists(sku, …)`.
+- Used by: `PosService.binarySearchBySku` (line 308), which backs `findProduct(sku)` and `skuExists(sku, …)`.
 
 ```java
 public static <T> int binarySearch(List<T> sortedItems, ToIntFunction<T> compareToKey) {

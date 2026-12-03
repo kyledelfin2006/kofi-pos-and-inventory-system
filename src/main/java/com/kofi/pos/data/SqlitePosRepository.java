@@ -1,6 +1,7 @@
 package com.kofi.pos.data;
 
 import com.kofi.pos.model.CashSession;
+import com.kofi.pos.model.DiscountType;
 import com.kofi.pos.model.Product;
 import com.kofi.pos.model.Role;
 import com.kofi.pos.model.Sale;
@@ -32,8 +33,10 @@ public final class SqlitePosRepository implements PosRepository {
     private static final String DATABASE_FILE = "kofi-pos.db";
     /** Copy of the data as it was just before the latest restore. */
     private static final String SAFETY_FILE = "kofi-pos-before-restore.db";
-    /** Stored in PRAGMA user_version. 1 (reported as 0) = original tables; 2 = roles, line costs, cash sessions. */
-    private static final int SCHEMA_VERSION = 2;
+    /** Stored in PRAGMA user_version. 1 (reported as 0) = original tables; 2 = roles, line costs, cash sessions;
+     *  3 = Senior/PWD discount details and VAT setting;
+     *  4 = starter cashier account. */
+    private static final int SCHEMA_VERSION = 4;
     private static final String[] LEGACY_FILES = {
             "products.csv", "users.csv", "sales.csv", "sale_lines.csv", "stock_movements.csv", "settings.csv"
     };
@@ -183,6 +186,8 @@ public final class SqlitePosRepository implements PosRepository {
 
     /** Adds whatever an older database is missing. Existing rows are kept. */
     private static void migrate(Connection connection) throws SQLException {
+        // Fresh databases get the cashier from the seed; existing ones get it once, here.
+        boolean needsCashier = schemaVersion(connection) < 4 && isInitialized(connection);
         connection.setAutoCommit(false);
         try (Statement statement = connection.createStatement()) {
             if (!hasColumn(connection, "users", "role")) {
@@ -192,6 +197,21 @@ public final class SqlitePosRepository implements PosRepository {
                 statement.executeUpdate("ALTER TABLE sale_lines ADD COLUMN unit_cost TEXT"); // NULL = unknown.
             }
             statement.executeUpdate("CREATE TABLE IF NOT EXISTS cash_sessions (position INTEGER NOT NULL, id INTEGER PRIMARY KEY, opened_at TEXT NOT NULL, opened_by TEXT NOT NULL, opening_float TEXT NOT NULL, closed_at TEXT, closed_by TEXT NOT NULL, cash_sales TEXT NOT NULL, refunds TEXT NOT NULL, counted_cash TEXT)");
+            addColumn(connection, "sales", "discount_type", "TEXT NOT NULL DEFAULT 'NONE'");
+            addColumn(connection, "sales", "holder_name", "TEXT NOT NULL DEFAULT ''");
+            addColumn(connection, "sales", "id_number", "TEXT NOT NULL DEFAULT ''");
+            addColumn(connection, "sales", "vat_exempt", "TEXT NOT NULL DEFAULT '0.00'");
+            addColumn(connection, "sale_lines", "discounted_quantity", "INTEGER NOT NULL DEFAULT 0");
+            addColumn(connection, "sale_lines", "line_discount", "TEXT");
+            addColumn(connection, "sale_lines", "line_vat_exempt", "TEXT");
+            addColumn(connection, "settings", "vat_registered", "INTEGER NOT NULL DEFAULT 0");
+            if (needsCashier) {
+                statement.executeUpdate("INSERT INTO users (position, username, salt, password_hash, role) "
+                        + "SELECT (SELECT COALESCE(MAX(position), -1) + 1 FROM users), 'cashier', "
+                        + "'a29maS1jYXNoaWVyLWRlbW8tc2FsdDI2', "
+                        + "'80bbfdc3632becaae2fb973851dc0dd23503bea1305e90a94619700cc2dbd4f5', 'CASHIER' "
+                        + "WHERE NOT EXISTS (SELECT 1 FROM users WHERE username = 'cashier')");
+            }
             statement.executeUpdate("PRAGMA user_version = " + SCHEMA_VERSION);
             connection.commit();
         } catch (SQLException e) {
@@ -199,6 +219,13 @@ public final class SqlitePosRepository implements PosRepository {
             throw e;
         } finally {
             connection.setAutoCommit(true);
+        }
+    }
+
+    private static void addColumn(Connection connection, String table, String column, String type) throws SQLException {
+        if (hasColumn(connection, table, column)) return;
+        try (Statement statement = connection.createStatement()) {
+            statement.executeUpdate("ALTER TABLE " + table + " ADD COLUMN " + column + " " + type);
         }
     }
 
@@ -334,7 +361,9 @@ public final class SqlitePosRepository implements PosRepository {
              ResultSet rows = statement.executeQuery()) {
             while (rows.next()) values.add(new Sale(rows.getString("receipt_no"), LocalDateTime.parse(rows.getString("sold_at")),
                     rows.getString("cashier"), decimal(rows, "subtotal"), decimal(rows, "discount"), decimal(rows, "total"),
-                    decimal(rows, "cash_tendered"), decimal(rows, "change_amount"), rows.getString("status"), rows.getString("void_reason")));
+                    decimal(rows, "cash_tendered"), decimal(rows, "change_amount"), rows.getString("status"), rows.getString("void_reason"),
+                    DiscountType.valueOf(rows.getString("discount_type")), rows.getString("holder_name"),
+                    rows.getString("id_number"), decimal(rows, "vat_exempt")));
         }
         return values;
     }
@@ -344,7 +373,8 @@ public final class SqlitePosRepository implements PosRepository {
         try (PreparedStatement statement = connection.prepareStatement("SELECT * FROM sale_lines ORDER BY position");
              ResultSet rows = statement.executeQuery()) {
             while (rows.next()) values.add(new SaleLine(rows.getString("receipt_no"), rows.getString("sku"), rows.getString("product_name"),
-                    decimal(rows, "unit_price"), rows.getInt("quantity"), decimal(rows, "line_total"), optionalDecimal(rows, "unit_cost")));
+                    decimal(rows, "unit_price"), rows.getInt("quantity"), decimal(rows, "line_total"), optionalDecimal(rows, "unit_cost"),
+                    rows.getInt("discounted_quantity"), optionalDecimal(rows, "line_discount"), optionalDecimal(rows, "line_vat_exempt")));
         }
         return values;
     }
@@ -371,9 +401,10 @@ public final class SqlitePosRepository implements PosRepository {
     }
 
     private static Settings readSettings(Connection connection) throws SQLException {
-        try (PreparedStatement statement = connection.prepareStatement("SELECT store_name, store_address, receipt_footer FROM settings WHERE id = 1");
+        try (PreparedStatement statement = connection.prepareStatement("SELECT store_name, store_address, receipt_footer, vat_registered FROM settings WHERE id = 1");
              ResultSet rows = statement.executeQuery()) {
-            return rows.next() ? new Settings(rows.getString("store_name"), rows.getString("store_address"), rows.getString("receipt_footer")) : null;
+            return rows.next() ? new Settings(rows.getString("store_name"), rows.getString("store_address"), rows.getString("receipt_footer"),
+                    rows.getInt("vat_registered") != 0) : null;
         }
     }
 
@@ -450,7 +481,7 @@ public final class SqlitePosRepository implements PosRepository {
     }
 
     private static void insertSales(Connection connection, List<Sale> values) throws SQLException {
-        String sql = "INSERT INTO sales (position, receipt_no, sold_at, cashier, subtotal, discount, total, cash_tendered, change_amount, status, void_reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+        String sql = "INSERT INTO sales (position, receipt_no, sold_at, cashier, subtotal, discount, total, cash_tendered, change_amount, status, void_reason, discount_type, holder_name, id_number, vat_exempt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
         try (PreparedStatement statement = connection.prepareStatement(sql)) {
             for (int i = 0; i < values.size(); i++) {
                 Sale s = values.get(i); statement.setInt(1, i); statement.setString(2, s.receiptNo());
@@ -458,21 +489,27 @@ public final class SqlitePosRepository implements PosRepository {
                 statement.setString(5, s.subtotal().toPlainString()); statement.setString(6, s.discount().toPlainString());
                 statement.setString(7, s.total().toPlainString()); statement.setString(8, s.cashTendered().toPlainString());
                 statement.setString(9, s.changeAmount().toPlainString()); statement.setString(10, s.status());
-                statement.setString(11, s.voidReason()); statement.addBatch();
+                statement.setString(11, s.voidReason()); statement.setString(12, s.discountType().name());
+                statement.setString(13, s.holderName()); statement.setString(14, s.idNumber());
+                statement.setString(15, s.vatExempt().toPlainString()); statement.addBatch();
             }
             statement.executeBatch();
         }
     }
 
     private static void insertSaleLines(Connection connection, List<SaleLine> values) throws SQLException {
-        String sql = "INSERT INTO sale_lines (position, receipt_no, sku, product_name, unit_price, quantity, line_total, unit_cost) VALUES (?, ?, ?, ?, ?, ?, ?, ?)";
+        String sql = "INSERT INTO sale_lines (position, receipt_no, sku, product_name, unit_price, quantity, line_total, unit_cost, discounted_quantity, line_discount, line_vat_exempt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
         try (PreparedStatement statement = connection.prepareStatement(sql)) {
             for (int i = 0; i < values.size(); i++) {
                 SaleLine line = values.get(i); statement.setInt(1, i); statement.setString(2, line.receiptNo());
                 statement.setString(3, line.sku()); statement.setString(4, line.productName());
                 statement.setString(5, line.unitPrice().toPlainString()); statement.setInt(6, line.quantity());
                 statement.setString(7, line.lineTotal().toPlainString());
-                statement.setString(8, line.unitCost() == null ? null : line.unitCost().toPlainString()); statement.addBatch();
+                statement.setString(8, line.unitCost() == null ? null : line.unitCost().toPlainString());
+                statement.setInt(9, line.discountedQuantity());
+                statement.setString(10, line.lineDiscount() == null ? null : line.lineDiscount().toPlainString());
+                statement.setString(11, line.lineVatExempt() == null ? null : line.lineVatExempt().toPlainString());
+                statement.addBatch();
             }
             statement.executeBatch();
         }
@@ -506,9 +543,10 @@ public final class SqlitePosRepository implements PosRepository {
 
     private static void insertSettings(Connection connection, Settings settings) throws SQLException {
         try (PreparedStatement statement = connection.prepareStatement(
-                "INSERT INTO settings (id, store_name, store_address, receipt_footer) VALUES (1, ?, ?, ?)")) {
+                "INSERT INTO settings (id, store_name, store_address, receipt_footer, vat_registered) VALUES (1, ?, ?, ?, ?)")) {
             statement.setString(1, settings.storeName()); statement.setString(2, settings.storeAddress());
-            statement.setString(3, settings.receiptFooter()); statement.executeUpdate();
+            statement.setString(3, settings.receiptFooter()); statement.setInt(4, settings.vatRegistered() ? 1 : 0);
+            statement.executeUpdate();
         }
     }
 

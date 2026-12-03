@@ -4,6 +4,10 @@ import com.kofi.pos.data.PosRepository;
 import com.kofi.pos.data.SqlitePosRepository;
 import com.kofi.pos.data.StoreData;
 import com.kofi.pos.model.CashSession;
+import com.kofi.pos.model.DiscountType;
+import com.kofi.pos.model.Quote;
+import com.kofi.pos.model.SaleLine;
+import com.kofi.pos.model.Settings;
 import com.kofi.pos.model.Product;
 import com.kofi.pos.model.ProductPerformance;
 import com.kofi.pos.model.Role;
@@ -50,7 +54,8 @@ class PosServiceTest {
         service.addToCart("COF-SPL-H08");   // sells 90, costs 45
         service.addToCart("FOD-FRF");       // sells 80, costs 30
         service.addToCart("FOD-FRF");
-        service.checkout("admin", money("10"), money("500"));
+        service.setQualifyingQuantity("COF-SPL-H08", 1); // 18 off the coffee only.
+        sell(DiscountType.SENIOR, "500");
         service.saveProduct("FOD-FRF", "FOD-FRF", "French Fries", "Food", "", 0, "order", money("70"), money("80"), 10);
 
         LocalDate day = LocalDate.now(clock);
@@ -58,15 +63,15 @@ class PosServiceTest {
         assertEquals("FOD-FRF", best.get(0).sku());
         BigDecimal net = best.stream().map(ProductPerformance::netSales).reduce(BigDecimal.ZERO, BigDecimal::add);
         BigDecimal profit = best.stream().map(ProductPerformance::profit).reduce(BigDecimal.ZERO, BigDecimal::add);
-        assertEquals(money("240.00"), net);      // 250 less the 10 discount
-        assertEquals(money("135.00"), profit);   // 240 less the original costs 45 + 60
+        assertEquals(money("232.00"), net);      // 250 less the 18 discount
+        assertEquals(money("127.00"), profit);   // 232 less the original costs 45 + 60
     }
 
     @Test
     void closedShiftStaysFrozenAndLaterVoidIsRefundedFromTheNextOne() throws IOException {
         service.openDrawer(money("500"));
         service.addToCart("FOD-FRF");
-        Sale sale = service.checkout("admin", money("0"), money("100"));
+        Sale sale = sell(DiscountType.NONE, "100");
         CashSession first = service.closeDrawer(money("570"));
         assertEquals(money("580.00"), first.expectedCash());
         assertEquals(money("-10.00"), first.difference());
@@ -82,7 +87,7 @@ class PosServiceTest {
     void voidWithinTheSameShiftIsNotRefundedTwice() throws IOException {
         service.openDrawer(money("100"));
         service.addToCart("FOD-FRF");
-        Sale sale = service.checkout("admin", money("0"), money("80"));
+        Sale sale = sell(DiscountType.NONE, "80");
         service.voidSale(sale.receiptNo(), "Mistake");
         assertEquals(money("100.00"), service.closeDrawer(money("100")).expectedCash());
     }
@@ -114,13 +119,13 @@ class PosServiceTest {
     void failedSaveKeepsTheCartAndRecordsNothing() throws IOException {
         service.addToCart("FOD-FRF");
         repository.fail = true;
-        assertThrows(IOException.class, () -> service.checkout("admin", money("0"), money("80")));
+        assertThrows(IOException.class, () -> sell(DiscountType.NONE, "80"));
         assertEquals(1, service.cart().size());
         assertTrue(service.sortSalesByDate().isEmpty());
         assertEquals(50, service.findProduct("FOD-FRF").qtyOnHand());
         assertTrue(service.movements().isEmpty());
         repository.fail = false;
-        service.checkout("admin", money("0"), money("80"));
+        sell(DiscountType.NONE, "80");
         assertEquals(49, service.findProduct("FOD-FRF").qtyOnHand());
     }
 
@@ -130,7 +135,7 @@ class PosServiceTest {
         service.backup(copy);
         service.backup(copy); // Overwriting an older backup works.
         service.addToCart("FOD-FRF");
-        service.checkout("admin", money("0"), money("80"));
+        sell(DiscountType.NONE, "80");
 
         Path junk = Files.writeString(folder.resolve("junk.db"), "not a database");
         assertThrows(IOException.class, () -> service.restore(junk));
@@ -141,28 +146,105 @@ class PosServiceTest {
         assertTrue(service.sortSalesByDate().isEmpty());
         assertNull(service.currentUser());
         assertTrue(Files.exists(folder.resolve("kofi-pos-before-restore.db")));
-        assertTrue(new PosService(new SqlitePosRepository(folder)).sortSalesByDate().isEmpty());
+        PosService reopened = new PosService(new SqlitePosRepository(folder));
+        assertTrue(reopened.authenticate("admin", "admin123"));
+        assertTrue(reopened.sortSalesByDate().isEmpty());
     }
 
     @Test
     void originalDatabaseIsUpgradedWithoutLosingRecords() throws Exception {
         service.addToCart("FOD-FRF");
-        service.checkout("admin", money("0"), money("80"));
+        sell(DiscountType.NONE, "80");
         // Turn the database back into the original layout.
         try (Connection connection = DriverManager.getConnection("jdbc:sqlite:" + folder.resolve("kofi-pos.db"));
              Statement statement = connection.createStatement()) {
             statement.executeUpdate("ALTER TABLE users DROP COLUMN role");
             statement.executeUpdate("ALTER TABLE sale_lines DROP COLUMN unit_cost");
             statement.executeUpdate("DROP TABLE cash_sessions");
+            for (String column : List.of("discount_type", "holder_name", "id_number", "vat_exempt")) {
+                statement.executeUpdate("ALTER TABLE sales DROP COLUMN " + column);
+            }
+            for (String column : List.of("discounted_quantity", "line_discount", "line_vat_exempt")) {
+                statement.executeUpdate("ALTER TABLE sale_lines DROP COLUMN " + column);
+            }
+            statement.executeUpdate("ALTER TABLE settings DROP COLUMN vat_registered");
+            statement.executeUpdate("DELETE FROM users WHERE username = 'cashier'");
             statement.executeUpdate("PRAGMA user_version = 0");
         }
         PosService upgraded = new PosService(new SqlitePosRepository(folder), clock);
         assertTrue(upgraded.authenticate("admin", "admin123"));
         assertTrue(upgraded.isOwner());
+        assertTrue(upgraded.hasDefaultLogin("cashier", "cashier123"));
         LocalDate day = LocalDate.now(clock);
         ProductPerformance old = upgraded.bestSellers(day, day).get(0);
         assertEquals(1, old.uncostedQuantity());
         assertEquals(money("0.00"), old.profit());
+    }
+
+    @Test
+    void discountCoversOnlyQualifyingUnitsWithAndWithoutVat() throws IOException {
+        service.saveProduct(null, "MEAL", "Meal", "Food", "", 0, "order", money("50"), money("112"), 0);
+        service.moveStock("MEAL", "Stock In", 5, "", "");
+        service.addToCart("MEAL");
+        service.setCartQuantity("MEAL", 2);
+        service.setQualifyingQuantity("MEAL", 1);
+        assertEquals(money("224.00"), service.quote(DiscountType.NONE).total());
+        assertEquals(new Quote(money("224.00"), money("0.00"), money("22.40"), money("201.60")), service.quote(DiscountType.PWD));
+        service.updateSettings(new Settings("Kofi", "", "", true));
+        assertEquals(new Quote(money("224.00"), money("12.00"), money("20.00"), money("192.00")), service.quote(DiscountType.SENIOR));
+
+        Sale sale = sell(DiscountType.SENIOR, "200");
+        assertEquals(money("8.00"), sale.changeAmount());
+        PosService reloaded = new PosService(new SqlitePosRepository(folder), clock);
+        assertEquals(sale, reloaded.sale(sale.receiptNo()));
+        SaleLine line = reloaded.saleLines(sale.receiptNo()).get(0);
+        assertEquals(1, line.discountedQuantity());
+        assertEquals(money("20.00"), line.lineDiscount());
+        assertTrue(reloaded.settings().vatRegistered());
+    }
+
+    @Test
+    void discountNeedsCardholderDetailsAndAQualifyingUnit() throws IOException {
+        service.addToCart("FOD-FRF");
+        assertThrows(IllegalArgumentException.class, () -> sell(DiscountType.PWD, "100")); // nothing qualifies
+        assertThrows(IllegalArgumentException.class, () -> service.setQualifyingQuantity("FOD-FRF", 2));
+        service.setQualifyingQuantity("FOD-FRF", 1);
+        assertThrows(IllegalArgumentException.class,
+                () -> service.checkout("admin", DiscountType.PWD, " ", "123", money("100")));
+        assertThrows(IllegalArgumentException.class,
+                () -> service.checkout("admin", DiscountType.PWD, "Ana", "", money("100")));
+        Sale plain = sell(DiscountType.NONE, "80"); // Leftover quantities are ignored without a discount.
+        assertEquals(money("80.00"), plain.total());
+        assertEquals("", plain.idNumber());
+    }
+
+    @Test
+    void seededCashierHasLeastPrivilege() throws IOException {
+        service.openDrawer(money("0"));
+        service.addToCart("FOD-FRF");
+        sell(DiscountType.NONE, "80");
+        service.closeDrawer(money("80"));
+        service.signOut();
+
+        assertTrue(service.authenticate("cashier", "cashier123"));
+        assertFalse(service.isOwner());
+        assertTrue(service.sortSalesByDate().isEmpty());   // Not the owner's receipts.
+        assertTrue(service.sortSalesByTotal().isEmpty());
+        assertTrue(service.cashSessions().isEmpty());      // Nor the owner's shifts.
+        assertThrows(IllegalArgumentException.class, () -> service.moveStock("FOD-FRF", "Stock In", 1, "", ""));
+        assertThrows(IllegalArgumentException.class, () -> service.users());
+
+        service.openDrawer(money("0"));
+        assertThrows(IllegalArgumentException.class, () -> service.openSessionSales()); // Blind count.
+        service.addToCart("FOD-FRF");
+        service.checkout("cashier", DiscountType.NONE, "", "", money("80"));
+        service.closeDrawer(money("80"));
+        assertEquals(1, service.sortSalesByDate().size());
+        assertEquals(1, service.cashSessions().size());
+    }
+
+    private Sale sell(DiscountType type, String tender) throws IOException {
+        return service.checkout("admin", type, "Juan Cruz", "SC-123", money(tender));
     }
 
     private static BigDecimal money(String value) { return new BigDecimal(value); }

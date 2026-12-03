@@ -8,6 +8,7 @@ import javafx.geometry.Insets;                // Padding.
 import javafx.scene.Node;                     // Base visual type.
 import javafx.collections.FXCollections;
 import javafx.scene.control.Button;           // Button.
+import javafx.scene.control.CheckBox;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.PasswordField;
 import javafx.stage.FileChooser;
@@ -203,12 +204,15 @@ public final class SettingsView {
         footer.setPrefRowCount(5);
         footer.setTextFormatter(limitFormatter(200));
         Label count = counter(footer, 200);                 // "n / 200" counter.
+        CheckBox vat = new CheckBox("VAT-registered: remove 12% VAT before the Senior/PWD discount");
+        vat.setWrapText(true);
+        vat.setSelected(existing.vatRegistered());
         Label error = errorLabel();
         Button save = new Button("Save settings");
         save.getStyleClass().add("primary-button");
         save.setDefaultButton(true);                        // Enter key presses it.
         VBox form = new VBox(12, field("Store name *", name), field("Store address", address),
-                field("Receipt footer", footer), count, error, save);
+                field("Receipt footer", footer), count, vat, error, save);
         form.getStyleClass().add("surface-panel");
         form.setPadding(new Insets(22));
         form.setMaxWidth(680);
@@ -223,7 +227,7 @@ public final class SettingsView {
         footer.focusedProperty().addListener((obs, was, focused) -> { if (!focused) footer.setText(footer.getText().trim()); });
         save.setOnAction(event -> {
             try {
-                service.updateSettings(new Settings(name.getText(), address.getText(), footer.getText())); // Validate + save.
+                service.updateSettings(new Settings(name.getText(), address.getText(), footer.getText(), vat.isSelected())); // Validate + save.
                 notice.accept("Store settings saved");
                 settingsSaved.run();                         // Refresh title and sidebar.
             } catch (IllegalArgumentException | IOException e) { error.setText(e.getMessage()); } // Show the problem.

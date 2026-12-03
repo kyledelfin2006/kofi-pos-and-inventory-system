@@ -45,8 +45,8 @@ public final class PosApp extends Application {
 
     private static final List<String> MODULES = List.of(
             "Overview", "Point of Sale", "Products", "Stock", "Sales & Receipts", "Reports", "Settings", "Cash Drawer");
-    /** Screens a cashier cannot open. The service enforces the same rules. */
-    private static final List<String> OWNER_ONLY = List.of("Products", "Reports");
+    /** Least privilege: the only screens a cashier can open. "Settings" shows just their password. */
+    private static final List<String> CASHIER_MODULES = List.of("Point of Sale", "Sales & Receipts", "Settings", "Cash Drawer");
 
     private Stage stage;                 // The single window.
     private PosService service;          // Business layer shared by all screens.
@@ -126,7 +126,7 @@ public final class PosApp extends Application {
                 return;
             }
             cashier = service.currentUser().username(); // Remember who signed in.
-            showShell("Overview");   // Enter the main application.
+            showShell(service.isOwner() ? "Overview" : "Point of Sale"); // Enter the main application.
         };
         login.setOnAction(event -> submit.run());
         username.setOnAction(event -> { submit.run(); event.consume(); });
@@ -141,7 +141,9 @@ public final class PosApp extends Application {
         });
         username.focusedProperty().addListener((obs, old, focused) -> { if (!focused) username.setText(username.getText().trim()); });
 
-        Label demo = new Label(service.hasDefaultLogin() ? "Demo access  ·  admin / admin123" : "");
+        Label demo = new Label(String.join("\n",
+                service.hasDefaultLogin("admin", "admin123") ? "Demo owner  ·  admin / admin123" : "",
+                service.hasDefaultLogin("cashier", "cashier123") ? "Demo cashier  ·  cashier / cashier123" : "").strip());
         demo.getStyleClass().add("muted-small");
         VBox form = new VBox(14, brand, subBrand, new Separator(), title, description,
                 field("Username *", username), field("Password *", password), error, login, demo);
@@ -295,7 +297,7 @@ public final class PosApp extends Application {
     }
 
     private boolean allowed(String module) {
-        return service.isOwner() || !OWNER_ONLY.contains(module);
+        return service.isOwner() || CASHIER_MODULES.contains(module);
     }
 
     private void signOut() {
