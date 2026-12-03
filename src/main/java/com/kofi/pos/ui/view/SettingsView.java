@@ -240,7 +240,7 @@ public final class SettingsView {
     /** The danger-zone card with the reset button. */
     private VBox resetPanel() {
         Label description = new Label("Restore the original sample data (products, users, store settings) "
-                + "from the default database seed. All sales, receipts, stock movements, cash shifts, accounts and edits are erased.");
+                + "from the default database seed. All sales, receipts, stock movements, accounts and edits are erased.");
         description.setWrapText(true);
         description.getStyleClass().add("muted-text");
         Label error = errorLabel();

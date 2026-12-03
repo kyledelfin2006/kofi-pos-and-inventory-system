@@ -1,5 +1,6 @@
 package com.kofi.pos.ui.view; // One class per screen.
 
+import com.kofi.pos.model.DailySummary;
 import com.kofi.pos.model.ProductPerformance;
 import java.math.BigDecimal;
 import java.util.function.Function;
@@ -40,6 +41,60 @@ public final class ReportsView {
         column.setSortable(false); // The hand-written sorts decide the order.
         if (number) com.kofi.pos.ui.common.UiSupport.numeric(column);
         return column;
+    }
+
+    /** Owner's end-of-day figures for one date, with sales per cashier. */
+    private Node dailySummary() {
+        TextField day = new TextField(LocalDate.now().toString());
+        day.setPromptText("YYYY-MM-DD");
+        day.setTextFormatter(dateFormatter());
+        Label error = errorLabel();
+        GridPane figures = new GridPane();
+        figures.setHgap(14);
+        figures.setVgap(10);
+        List<String> names = List.of("Completed receipts", "Gross sales", "Senior/PWD and other discounts",
+                "VAT exempt", "Net sales", "Voided receipts");
+        List<TextField> values = new ArrayList<>();
+        for (int i = 0; i < names.size(); i++) {
+            values.add(readOnlyField());
+            figures.addRow(i, new Label(names.get(i)), values.get(i));
+        }
+        TableView<DailySummary.CashierTotal> cashiers = new TableView<>();
+        TableColumn<DailySummary.CashierTotal, String> name = new TableColumn<>("Cashier");
+        name.setCellValueFactory(c -> new ReadOnlyStringWrapper(c.getValue().cashier()));
+        TableColumn<DailySummary.CashierTotal, String> receipts = new TableColumn<>("Receipts");
+        receipts.setCellValueFactory(c -> new ReadOnlyStringWrapper(Integer.toString(c.getValue().receipts())));
+        TableColumn<DailySummary.CashierTotal, String> net = new TableColumn<>("Net sales");
+        net.setCellValueFactory(c -> new ReadOnlyStringWrapper(peso(c.getValue().netSales())));
+        com.kofi.pos.ui.common.UiSupport.numeric(receipts);
+        com.kofi.pos.ui.common.UiSupport.numeric(net);
+        cashiers.getColumns().addAll(List.of(name, receipts, net));
+        cashiers.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_FLEX_LAST_COLUMN);
+        cashiers.setPrefHeight(160);
+        cashiers.setPlaceholder(new Label("No completed sales on this date."));
+
+        Runnable show = () -> { // Refreshes as soon as a full, valid date is typed.
+            DailySummary summary = null;
+            try {
+                LocalDate date = LocalDate.parse(day.getText());
+                if (date.isAfter(LocalDate.now())) showFieldError(day, error, "Future dates are not allowed.");
+                else summary = service.dailySummary(date);
+            } catch (DateTimeParseException e) { showFieldError(day, error, "Use YYYY-MM-DD."); }
+            if (summary == null) { // Never leave another day's figures beside a bad date.
+                values.forEach(TextField::clear);
+                cashiers.getItems().clear();
+                return;
+            }
+            showFieldError(day, error, "");
+            List<String> text = List.of(Integer.toString(summary.receipts()), peso(summary.grossSales()),
+                    peso(summary.discounts()), peso(summary.vatExempt()), peso(summary.netSales()),
+                    summary.voidedReceipts() + " · " + peso(summary.voidedTotal()));
+            for (int i = 0; i < text.size(); i++) values.get(i).setText(text.get(i));
+            cashiers.setItems(FXCollections.observableArrayList(summary.cashiers()));
+        };
+        day.textProperty().addListener((obs, old, value) -> show.run());
+        show.run();
+        return panel("Daily sales summary", field("Date", day), error, figures, cashiers);
     }
 
     /** Creates the screen's visual tree. */
@@ -170,7 +225,7 @@ public final class ReportsView {
             }
         });
         VBox summary = panel("Report summary", salesTitle, totals, uncosted, error);
-        root.getChildren().addAll(filters, summary, panel("Product performance", order, products), panel("Receipts", table));
+        root.getChildren().addAll(dailySummary(), filters, summary, panel("Product performance", order, products), panel("Receipts", table));
         validateDates.run(); // Initial validation.
         run.run();           // Initial report for today.
         return root;

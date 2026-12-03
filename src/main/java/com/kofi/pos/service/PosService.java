@@ -6,8 +6,8 @@ import com.kofi.pos.algorithm.SortAlgorithms;      // Hand-written insertion + s
 import com.kofi.pos.data.PosRepository;            // Storage contract (database details are hidden behind it).
 import com.kofi.pos.data.StoreData;                // Snapshot exchanged with storage.
 import com.kofi.pos.model.Activity;                // Dashboard activity entry.
-import com.kofi.pos.model.CartLine;                // One line in the cart.
-import com.kofi.pos.model.CashSession;
+import com.kofi.pos.model.CartLine;
+import com.kofi.pos.model.DailySummary;                // One line in the cart.
 import com.kofi.pos.model.DiscountType;
 import com.kofi.pos.model.Quote;
 import com.kofi.pos.model.ProductPerformance;
@@ -62,7 +62,6 @@ public final class PosService {
 
     private final PosRepository repository;                          // Where data is loaded from / saved to.
     private final Clock clock;                                       // Source of "now" (tests supply their own).
-    private final ArrayList<CashSession> cashSessions = new ArrayList<>(); // ARRAYLIST: cash-drawer shifts.
     private StoreData lastSaved;   // What storage holds; restored if a save fails.
     private User currentUser;      // Signed-in account, or null.
     private final ArrayList<Product> products = new ArrayList<>();   // ARRAYLIST: product records.
@@ -105,7 +104,6 @@ public final class PosService {
     /** Replaces the stored records in memory, leaving the cart and the queue order alone. */
     private void applyData(StoreData data) {
         lastSaved = data;
-        cashSessions.clear(); cashSessions.addAll(data.cashSessions());
         products.clear();  products.addAll(data.products());   // Reload products.
         sales.clear();     sales.addAll(data.sales());         // Reload sales.
         saleLines.clear(); saleLines.addAll(data.saleLines()); // Reload sale lines.
@@ -424,7 +422,8 @@ public final class PosService {
         for (int i = 0; i < cart.size(); i++) {
             CartLine line = cart.get(i);
             if (line.product().sku().equalsIgnoreCase(sku)) {
-                cart.set(i, new CartLine(product, quantity, Math.min(line.qualifying(), quantity))); // Replace the line.
+                int qualifying = line.qualifying() == line.quantity() ? quantity : Math.min(line.qualifying(), quantity); // "All" stays all.
+                cart.set(i, new CartLine(product, quantity, qualifying)); // Replace the line.
                 return;
             }
         }
@@ -588,12 +587,6 @@ public final class PosService {
         }
         int index = sales.indexOf(sale);
         sales.set(index, sale.voided(cleanReason));             // Replace with the VOID copy.
-        // Cash handed back for an earlier shift's sale comes out of today's drawer.
-        CashSession open = openCashSession().orElse(null);
-        if (open != null && sale.soldAt().isBefore(open.openedAt())) {
-            cashSessions.set(cashSessions.indexOf(open), new CashSession(open.id(), open.openedAt(), open.openedBy(),
-                    open.openingFloat(), null, "", ZERO, open.refunds().add(sale.total()), null));
-        }
         activities.push(new Activity(now(), "Sale voided", receipt + " · " + cleanReason)); // STACK push.
         refreshRestockQueue();
         saveAll();
@@ -702,6 +695,36 @@ public final class PosService {
         return count;
     }
 
+    /** Totals, voids and per-cashier sales for one day. */
+    public DailySummary dailySummary(LocalDate day) {
+        requireOwner();
+        int receipts = 0;
+        int voided = 0;
+        BigDecimal gross = ZERO;
+        BigDecimal discounts = ZERO;
+        BigDecimal vatExempt = ZERO;
+        BigDecimal net = ZERO;
+        BigDecimal voidedTotal = ZERO;
+        LinkedHashMap<String, DailySummary.CashierTotal> byCashier = new LinkedHashMap<>();
+        for (Sale sale : sales) {
+            if (!sale.soldAt().toLocalDate().equals(day)) continue;
+            if (!sale.status().equals("COMPLETED")) {
+                voided++;
+                voidedTotal = voidedTotal.add(sale.total());
+                continue;
+            }
+            receipts++;
+            gross = gross.add(sale.subtotal());
+            discounts = discounts.add(sale.discount());
+            vatExempt = vatExempt.add(sale.vatExempt());
+            net = net.add(sale.total());
+            byCashier.merge(sale.cashier().toLowerCase(Locale.ROOT), new DailySummary.CashierTotal(sale.cashier(), 1, sale.total()),
+                    (a, b) -> new DailySummary.CashierTotal(a.cashier(), a.receipts() + 1, a.netSales().add(b.netSales())));
+        }
+        return new DailySummary(receipts, Money.of(gross), Money.of(discounts), Money.of(vatExempt), Money.of(net),
+                voided, Money.of(voidedTotal), List.copyOf(byCashier.values()));
+    }
+
     /** Units, sales, cost and profit for each product sold between two dates, inclusive. */
     public List<ProductPerformance> productPerformance(LocalDate from, LocalDate to) {
         requireOwner();
@@ -740,57 +763,6 @@ public final class PosService {
     /** Most profitable first (selection sort). */
     public List<ProductPerformance> mostProfitable(LocalDate from, LocalDate to) {
         return SortAlgorithms.selectionSort(productPerformance(from, to), (a, b) -> b.profit().compareTo(a.profit()));
-    }
-
-    // ------------------------------------------------------------------ cash drawer
-
-    public Optional<CashSession> openCashSession() {
-        int index = SearchAlgorithms.linearSearch(cashSessions, CashSession::isOpen);
-        return index < 0 ? Optional.empty() : Optional.of(cashSessions.get(index));
-    }
-
-    /** Sessions this account may see, newest first: all for the owner, otherwise those they closed. */
-    public List<CashSession> cashSessions() {
-        List<CashSession> visible = cashSessions.stream().filter(s -> maySee(s.closedBy())).toList();
-        return SortAlgorithms.insertionSort(visible, (a, b) -> Long.compare(b.id(), a.id()));
-    }
-
-    /** Completed sales since the open session started. Owner only, so cashiers count without knowing the target. */
-    public BigDecimal openSessionSales() {
-        requireOwner();
-        return salesSinceOpening();
-    }
-
-    private BigDecimal salesSinceOpening() {
-        CashSession open = openCashSession().orElse(null);
-        BigDecimal sum = ZERO;
-        if (open == null) return sum;
-        for (Sale sale : sales) {
-            if (sale.status().equals("COMPLETED") && !sale.soldAt().isBefore(open.openedAt())) sum = sum.add(sale.total());
-        }
-        return Money.of(sum);
-    }
-
-    public void openDrawer(BigDecimal openingFloat) throws IOException {
-        requireSignedIn();
-        validatePrice(openingFloat, "Opening cash");
-        if (openCashSession().isPresent()) throw new IllegalArgumentException("The cash drawer is already open.");
-        long id = 1;
-        for (CashSession session : cashSessions) id = Math.max(id, session.id() + 1);
-        cashSessions.add(new CashSession(id, now(), currentUser.username(), Money.of(openingFloat), null, "", ZERO, ZERO, null));
-        saveAll();
-    }
-
-    /** Closes the open session, freezing its figures so later voids cannot change them. */
-    public CashSession closeDrawer(BigDecimal countedCash) throws IOException {
-        requireSignedIn();
-        validatePrice(countedCash, "Counted cash");
-        CashSession open = openCashSession().orElseThrow(() -> new IllegalArgumentException("The cash drawer is not open."));
-        CashSession closed = new CashSession(open.id(), open.openedAt(), open.openedBy(), open.openingFloat(), now(),
-                currentUser.username(), salesSinceOpening(), open.refunds(), Money.of(countedCash));
-        cashSessions.set(cashSessions.indexOf(open), closed);
-        saveAll();
-        return closed;
     }
 
     // ------------------------------------------------------------------ settings and helpers
@@ -832,7 +804,7 @@ public final class PosService {
      * memory goes back to what storage still holds, so the screens never show unsaved records.
      */
     private void saveAll() throws IOException {
-        StoreData snapshot = new StoreData(products, sales, saleLines, movements, users, settings, cashSessions);
+        StoreData snapshot = new StoreData(products, sales, saleLines, movements, users, settings);
         try {
             repository.save(snapshot);
         } catch (IOException | RuntimeException e) {
